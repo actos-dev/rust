@@ -1,0 +1,25 @@
+name: OpenAPI Endpoint Drift
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Check daily against actos-dev/backend main so new endpoints surface promptly.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Compare SDK against backend OpenAPI spec
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout rust SDK
+        uses: actions/checkout@v4
+
+      - name: Check OpenAPI endpoint coverage
+        run: python3 scripts/check_openapi_coverage.py
