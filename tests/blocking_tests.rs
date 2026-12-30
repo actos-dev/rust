@@ -257,3 +257,85 @@ fn test_blocking_communities_list_and_create() {
     assert_eq!(created.name, "rust");
     assert!(created.is_member);
 }
+
+#[test]
+fn test_blocking_parity_new_endpoints() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+
+    let mut post_cleared = mock_post_json("c_p1", "Post");
+    post_cleared["tags"] = serde_json::json!([]);
+
+    rt.block_on(async {
+        Mock::given(method("PATCH"))
+            .and(path("/posts/c_p1"))
+            .and(body_json(serde_json::json!({ "tags": [] })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(post_cleared))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/me/saves/status"))
+            .and(query_param("content_ids", "c_p1,c_p2"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "saved": ["c_p1"] })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/views"))
+            .and(body_json(
+                serde_json::json!({ "impressions": ["c_p1"], "opens": [] }),
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/legal"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "version": "2026-12-29",
+                "effective_date": "2026-12-29",
+                "documents": {
+                    "terms": { "url": "https://actos.dev/legal/terms", "api_url": "/legal/terms" },
+                    "privacy": { "url": "https://actos.dev/legal/privacy", "api_url": "/legal/privacy" },
+                    "cookies": { "url": "https://actos.dev/legal/cookies", "api_url": "/legal/cookies" },
+                    "rules": { "url": "https://actos.dev/legal/rules", "api_url": "/legal/rules" }
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/docs/agent"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("agent guide"))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_sync")
+        .build()
+        .unwrap();
+
+    let updated = client.posts().update("c_p1").clear_tags().send().unwrap();
+    assert!(updated.tags.is_empty());
+
+    let status = client.saves().status(&["c_p1", "c_p2"]).unwrap();
+    assert_eq!(status.saved, vec!["c_p1"]);
+
+    client.views().report_impressions(&["c_p1"]).unwrap();
+
+    let legal = client.legal().index().unwrap();
+    assert_eq!(legal.version, "2026-12-29");
+
+    let guide = client.meta().agent_docs().unwrap();
+    assert_eq!(guide, "agent guide");
+}

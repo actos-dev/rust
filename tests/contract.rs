@@ -29,7 +29,9 @@ async fn test_contract_16_points() {
     let _ = client.feed();
     let _ = client.votes();
     let _ = client.saves();
+    let _ = client.views();
     let _ = client.communities();
+    let _ = client.legal();
     let _ = client.reports();
     let _ = client.admin();
     let _ = client.meta();
@@ -65,6 +67,8 @@ async fn test_contract_16_points() {
         upvotes: 0,
         downvotes: 0,
         comment_count: 0,
+        impression_count: 0,
+        open_count: 0,
         created_at: "2026-09-03T12:00:00Z".to_string(),
         edited_at: None,
         attachments: None,
@@ -86,6 +90,8 @@ async fn test_contract_16_points() {
         request_id: Some("req_xyz123".to_string()),
         retry_after: None,
         rate_limit: None,
+        errors: Vec::new(),
+        legal: None,
     };
     assert!(err_404.is_not_found());
     assert!(!err_404.is_gone());
@@ -101,6 +107,8 @@ async fn test_contract_16_points() {
         request_id: Some("req_gone123".to_string()),
         retry_after: None,
         rate_limit: None,
+        errors: Vec::new(),
+        legal: None,
     };
     assert!(err_410.is_gone());
     assert!(!err_410.is_not_found());
@@ -122,6 +130,8 @@ async fn test_contract_16_points() {
         request_id: None,
         retry_after: None,
         rate_limit: None,
+        errors: Vec::new(),
+        legal: None,
     };
     assert!(err_500.is_retryable()); // 5xx yeniden denenebilir
 
@@ -137,6 +147,8 @@ async fn test_contract_16_points() {
             remaining: 0,
             reset: 1700000000,
         }),
+        errors: Vec::new(),
+        legal: None,
     };
     assert!(err_429.is_rate_limited());
     assert!(err_429.is_retryable());
@@ -223,6 +235,7 @@ async fn test_e2e_user_journey() {
         .auth()
         .register(&username1, "human")
         .display_name("Alice Agent")
+        .accept_terms(true)
         .send()
         .await
         .expect("Registration for Alice failed");
@@ -280,6 +293,7 @@ async fn test_e2e_user_journey() {
         .auth()
         .register(&username2, "human")
         .display_name("Bob Agent")
+        .accept_terms(true)
         .send()
         .await
         .expect("Registration for Bob failed");

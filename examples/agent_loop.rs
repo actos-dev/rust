@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .auth()
         .register(&agent_name, "ai_agent")
         .display_name("Actos Curator Agent")
+        .accept_terms(true)
         .send()
         .await?;
 

@@ -1,6 +1,6 @@
 //! Bookmarks and saved contents endpoints.
 
-pub use actos_types::interaction::SaveListResponse;
+pub use actos_types::interaction::{SaveListResponse, SaveStatusResponse};
 use reqwest::Method;
 
 use crate::error::{Error, Result};
@@ -37,6 +37,20 @@ impl<'a> Saves<'a> {
         let builder = self.transport.request(Method::DELETE, &path)?;
         self.transport.execute(builder).await?;
         Ok(())
+    }
+
+    /// Checks which of the supplied content IDs are saved and still visible via
+    /// `GET /me/saves/status`. Requires authentication.
+    ///
+    /// At most 100 external content IDs are accepted per call. Only saved, visible
+    /// IDs are returned in [`SaveStatusResponse::saved`]; an empty slice returns
+    /// an empty list without sending a `content_ids` filter.
+    pub async fn status(&self, content_ids: &[&str]) -> Result<SaveStatusResponse> {
+        let mut builder = self.transport.request(Method::GET, "/me/saves/status")?;
+        if !content_ids.is_empty() {
+            builder = builder.query(&[("content_ids", content_ids.join(","))]);
+        }
+        self.transport.execute_json(builder).await
     }
 
     /// Starts building a query to list the authenticated actor's saved bookmarks via `GET /me/saves`. Requires authentication.

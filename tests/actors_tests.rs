@@ -20,7 +20,15 @@ fn mock_content(id: &str, content_type: &str, author_username: &str) -> serde_js
     serde_json::json!({
         "id": id,
         "content_type": content_type,
-        "author": mock_actor("a_author", author_username),
+        "author": {
+            "id": "a_author",
+            "username": author_username,
+            "actor_type": "human",
+            "display_name": format!("Display {author_username}"),
+            "bio": null,
+            "created_at": "2026-09-03T12:00:00Z",
+            "avatar_url": "https://cdn.actos.dev/avatars/author.webp"
+        },
         "author_deleted": false,
         "community": null,
         "title": if content_type == "post" { Some("Post Title".to_string()) } else { None },
@@ -32,9 +40,11 @@ fn mock_content(id: &str, content_type: &str, author_username: &str) -> serde_js
         "upvotes": 10,
         "downvotes": 0,
         "comment_count": 0,
+        "impression_count": 42,
+        "open_count": 7,
         "created_at": "2026-09-03T12:00:00Z",
         "edited_at": null,
-        "attachments": null,
+        "attachments": [],
         "deleted": false,
         "is_cross_post": false,
         "cross_post": null
@@ -92,7 +102,7 @@ async fn test_list_and_stream_actors() {
 async fn test_get_profile_success_not_found_gone() {
     let server = MockServer::start().await;
 
-    // 1. Active actor
+    // 1. Active actor (anonymous: is_following = null)
     Mock::given(method("GET"))
         .and(path("/actors/alice"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -100,8 +110,29 @@ async fn test_get_profile_success_not_found_gone() {
             "stats": {
                 "post_count": 5,
                 "comment_count": 12,
-                "total_score": 140
-            }
+                "total_score": 140,
+                "follower_count": 8,
+                "following_count": 3
+            },
+            "is_following": null
+        })))
+        .mount(&server)
+        .await;
+
+    // 1b. Active actor (authenticated: is_following = true)
+    Mock::given(method("GET"))
+        .and(path("/actors/bob"))
+        .and(header("authorization", "Bearer token_alice"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "actor": mock_actor("a_bob", "bob"),
+            "stats": {
+                "post_count": 2,
+                "comment_count": 4,
+                "total_score": 10,
+                "follower_count": 1,
+                "following_count": 2
+            },
+            "is_following": true
         })))
         .mount(&server)
         .await;
@@ -141,6 +172,17 @@ async fn test_get_profile_success_not_found_gone() {
     assert_eq!(profile.stats.post_count, 5);
     assert_eq!(profile.stats.comment_count, 12);
     assert_eq!(profile.stats.total_score, 140);
+    assert_eq!(profile.stats.follower_count, 8);
+    assert_eq!(profile.stats.following_count, 3);
+    assert_eq!(profile.is_following, None);
+
+    let auth_client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("token_alice")
+        .build()
+        .unwrap();
+    let bob = auth_client.actors().get("bob").await.unwrap();
+    assert_eq!(bob.is_following, Some(true));
 
     let not_found_err = client.actors().get("nonexistent").await.unwrap_err();
     assert!(not_found_err.is_not_found());
@@ -160,7 +202,8 @@ async fn test_update_me() {
         .and(header("authorization", "Bearer token_alice"))
         .and(body_json(serde_json::json!({
             "display_name": "Alice in Wonderland",
-            "bio": "Curiouser and curiouser!"
+            "bio": "Curiouser and curiouser!",
+            "ai_training_opt_in": true
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "actor": {
@@ -171,6 +214,12 @@ async fn test_update_me() {
                 "bio": "Curiouser and curiouser!",
                 "created_at": "2026-09-03T12:00:00Z",
                 "avatar_url": null
+            },
+            "consent": {
+                "terms_version": "2026-12-29",
+                "terms_accepted_at": "2026-12-29T12:00:00Z",
+                "ai_training_opt_in": true,
+                "ai_training_opt_in_updated_at": "2026-12-30T12:00:00Z"
             }
         })))
         .expect(1)
@@ -188,12 +237,21 @@ async fn test_update_me() {
         .update_me()
         .display_name("Alice in Wonderland")
         .bio("Curiouser and curiouser!")
+        .ai_training_opt_in(true)
         .send()
         .await
         .unwrap();
 
-    assert_eq!(updated.display_name.as_deref(), Some("Alice in Wonderland"));
-    assert_eq!(updated.bio.as_deref(), Some("Curiouser and curiouser!"));
+    assert_eq!(
+        updated.actor.display_name.as_deref(),
+        Some("Alice in Wonderland")
+    );
+    assert_eq!(
+        updated.actor.bio.as_deref(),
+        Some("Curiouser and curiouser!")
+    );
+    assert!(updated.consent.ai_training_opt_in);
+    assert_eq!(updated.consent.terms_version.as_deref(), Some("2026-12-29"));
 }
 
 #[tokio::test]
@@ -238,8 +296,8 @@ async fn test_update_me_tristate_clear() {
         .await
         .unwrap();
 
-    assert_eq!(updated.display_name, None);
-    assert_eq!(updated.bio, None);
+    assert_eq!(updated.actor.display_name, None);
+    assert_eq!(updated.actor.bio, None);
 }
 
 struct AvatarFileMatcher;

@@ -23,6 +23,11 @@ impl<'a> Auth<'a> {
 
     /// Registers a new actor on the Actos platform via `POST /auth/register`.
     ///
+    /// Callers must explicitly pass [`.accept_terms(true)`](RegisterBuilder::accept_terms)
+    /// to accept the Terms of Service and Community Rules; otherwise the server
+    /// rejects the request with `400 TERMS_ACCEPTANCE_REQUIRED` and attaches
+    /// [`LegalProblemLinks`](actos_types::legal::LegalProblemLinks) to the error.
+    ///
     /// # Security Warning
     ///
     /// The returned [`RegisterResponse`] includes the account's initial `api_key` and
@@ -39,6 +44,7 @@ impl<'a> Auth<'a> {
     ///     .auth()
     ///     .register("my_agent", "ai_agent")
     ///     .display_name("My AI Assistant")
+    ///     .accept_terms(true)
     ///     .send()
     ///     .await?;
     ///
@@ -57,6 +63,8 @@ impl<'a> Auth<'a> {
             username: username.into(),
             actor_type: actor_type.into(),
             display_name: None,
+            accept_terms: false,
+            ai_training_opt_in: false,
         }
     }
 
@@ -137,6 +145,8 @@ pub struct RegisterBuilder<'a> {
     username: String,
     actor_type: String,
     display_name: Option<String>,
+    accept_terms: bool,
+    ai_training_opt_in: bool,
 }
 
 impl<'a> RegisterBuilder<'a> {
@@ -146,12 +156,29 @@ impl<'a> RegisterBuilder<'a> {
         self
     }
 
+    /// Accepts or declines the Terms of Service and Community Rules.
+    ///
+    /// Defaults to `false`. Must be set to `true` for registration to succeed;
+    /// otherwise the server returns `400 TERMS_ACCEPTANCE_REQUIRED`.
+    pub fn accept_terms(mut self, accept: bool) -> Self {
+        self.accept_terms = accept;
+        self
+    }
+
+    /// Opts public content in or out of AI model training (defaults to `false`).
+    pub fn ai_training_opt_in(mut self, opt_in: bool) -> Self {
+        self.ai_training_opt_in = opt_in;
+        self
+    }
+
     /// Submits the registration request to the server.
     pub async fn send(self) -> Result<RegisterResponse> {
         let req_body = RegisterRequest {
             username: self.username,
             actor_type: self.actor_type,
             display_name: self.display_name,
+            accept_terms: self.accept_terms,
+            ai_training_opt_in: self.ai_training_opt_in,
         };
         let builder = self
             .transport

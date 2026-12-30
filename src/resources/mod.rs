@@ -9,12 +9,14 @@ pub mod comments;
 pub mod communities;
 pub mod feed;
 pub mod inbox;
+pub mod legal;
 pub mod meta;
 pub mod posts;
 pub mod reports;
 pub mod saves;
 pub mod search;
 pub mod tags;
+pub mod views;
 pub mod votes;
 
 use crate::error::{Error, Result};
@@ -126,10 +128,16 @@ pub(crate) fn build_content_form(
     Ok(form)
 }
 
-/// Builds the `multipart/form-data` body used by `POST /actors/me/avatar`:
-/// a single file part named `file`.
-pub(crate) fn build_avatar_form(file: FileUpload) -> Result<reqwest::multipart::Form> {
-    let filename = file.filename.unwrap_or_else(|| "avatar".to_string());
+/// Builds the `multipart/form-data` body for single-file endpoints
+/// (`POST /actors/me/avatar`, `POST /communities/{name}/icon`,
+/// `POST /communities/{name}/banner`): a single file part named `file`.
+pub(crate) fn build_single_file_form(
+    file: FileUpload,
+    default_filename: &str,
+) -> Result<reqwest::multipart::Form> {
+    let filename = file
+        .filename
+        .unwrap_or_else(|| default_filename.to_string());
     let mut part = reqwest::multipart::Part::bytes(file.data).file_name(filename);
     if let Some(content_type) = file.content_type {
         part = part
@@ -137,6 +145,12 @@ pub(crate) fn build_avatar_form(file: FileUpload) -> Result<reqwest::multipart::
             .map_err(|e| Error::Config(e.to_string()))?;
     }
     Ok(reqwest::multipart::Form::new().part("file", part))
+}
+
+/// Builds the `multipart/form-data` body used by `POST /actors/me/avatar`:
+/// a single file part named `file`.
+pub(crate) fn build_avatar_form(file: FileUpload) -> Result<reqwest::multipart::Form> {
+    build_single_file_form(file, "avatar")
 }
 
 /// Sorting algorithm for posts and feeds (§Faz 8).
@@ -212,14 +226,22 @@ pub use actors::{
     ActorCommentsBuilder, ActorPostsBuilder, Actors, CommentSummary, DeleteMeBuilder, FieldUpdate,
     FollowersBuilder, FollowingBuilder, ListActorsBuilder, Post, UpdateMeBuilder,
 };
-pub use actos_types::actor::AvatarResponse;
-pub use actos_types::auth::PermissionSummary;
+pub use actos_types::actor::{AvatarResponse, UpdateProfileResponse};
+pub use actos_types::auth::{ConsentSummary, PermissionSummary};
 pub use actos_types::content::{
     CommentDetailResponse, CommentNodeResponse, CommentThreadResponse, CommunityRefSummary,
     CrossPostPreviewSummary,
 };
+pub use actos_types::legal::{
+    CURRENT_LEGAL_VERSION, LegalDocumentLink, LegalDocumentResponse, LegalDocumentsMap,
+    LegalIndexResponse, LegalProblemLinks,
+};
+pub use actos_types::limits::{
+    CommunityLimits, ContentLimits, LimitsResponse, MediaLimits, ProfileLimits, TagLimits,
+};
 pub use actos_types::notification::{InboxResponse, MarkAllReadResponse, NotificationSummary};
 pub use actos_types::upload::UploadResponse;
+pub use actos_types::views::ReportViewsRequest;
 pub use admin::{
     Admin, AdminActionListResponse, AdminActionSummary, AdminActions, AdminBans, AdminContents,
     AdminPermissions, AdminReports, BanSummary, CreateBanBuilder, ListAdminActionsBuilder,
@@ -234,14 +256,17 @@ pub use communities::{
 };
 pub use feed::{Feed, FeedBuilder, FollowingFeedBuilder};
 pub use inbox::{Inbox, InboxListBuilder};
+pub use legal::Legal;
 pub use meta::{Meta, MetaVersion};
 pub use posts::{CreatePostBuilder, GetPostBuilder, Posts, UpdatePostBuilder};
 pub use reports::{ReportSummary, Reports};
-pub use saves::{ListSavesBuilder, SaveListResponse, Saves};
+pub use saves::{ListSavesBuilder, SaveListResponse, SaveStatusResponse, Saves};
 pub use search::{Search, SearchBuilder};
 pub use tags::{ListTagsBuilder, TagMatch, TagPostsBuilder, TagSummary, Tags};
+pub use views::Views;
 pub use votes::{VoteMapResponse, VoteResponse, Votes};
 
 pub use actos_types::community::{
-    ApplicationSummary, CommunityMemberSummary, CommunitySummary, InvitationSummary,
+    ApplicationSummary, CommunityBannerResponse, CommunityDetail, CommunityIconResponse,
+    CommunityMemberSummary, CommunityRule, CommunitySummary, InvitationSummary,
 };

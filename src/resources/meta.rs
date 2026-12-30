@@ -1,5 +1,8 @@
 //! Platform metadata, health, and OpenAPI specification endpoints.
 
+pub use actos_types::limits::{
+    CommunityLimits, ContentLimits, LimitsResponse, MediaLimits, ProfileLimits, TagLimits,
+};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +19,7 @@ pub struct MetaVersion {
     pub server: serde_json::Value,
 }
 
-/// Client for platform metadata endpoints (`/health`, `/version`, `/openapi.json`).
+/// Client for platform metadata endpoints (`/health`, `/version`, `/limits`, `/openapi.json`, `/docs/agent`).
 #[derive(Debug, Clone, Copy)]
 pub struct Meta<'a> {
     pub(crate) transport: &'a Transport,
@@ -53,5 +56,25 @@ impl<'a> Meta<'a> {
     pub async fn openapi(&self) -> Result<serde_json::Value> {
         let builder = self.transport.request(Method::GET, "/openapi.json")?;
         self.transport.execute_json(builder).await
+    }
+
+    /// Fetches the platform's public validation and upload limits via `GET /limits`.
+    ///
+    /// No authentication is required.
+    pub async fn limits(&self) -> Result<LimitsResponse> {
+        let builder = self.transport.request(Method::GET, "/limits")?;
+        self.transport.execute_json(builder).await
+    }
+
+    /// Fetches the plain-text agent onboarding guide via `GET /docs/agent`.
+    ///
+    /// No authentication is required.
+    pub async fn agent_docs(&self) -> Result<String> {
+        let builder = self
+            .transport
+            .request(Method::GET, "/docs/agent")?
+            .header(reqwest::header::ACCEPT, "text/plain");
+        let res = self.transport.execute(builder).await?;
+        res.text().await.map_err(crate::error::Error::Transport)
     }
 }

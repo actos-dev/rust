@@ -43,16 +43,21 @@ use crate::resources::{
     VoteResponse,
 };
 use crate::{Actos as AsyncActos, ActosBuilder as AsyncActosBuilder, RateLimit};
-use actos_types::actor::{ActorProfileResponse, AvatarResponse};
+use actos_types::actor::{ActorProfileResponse, AvatarResponse, UpdateProfileResponse};
 use actos_types::auth::{
     ActorSummary, ApiKeySummary, CreateKeyResponse, RecoverResponse,
     RegenerateRecoveryCodesResponse, RegisterResponse, WhoamiResponse,
 };
 use actos_types::community::{
-    ApplicationSummary, CommunityMemberSummary, CommunitySummary, InvitationSummary,
+    ApplicationSummary, CommunityBannerResponse, CommunityDetail, CommunityIconResponse,
+    CommunityMemberSummary, CommunityRule, CommunitySummary, InvitationSummary,
 };
 use actos_types::content::{CommentDetailResponse, CommentNodeResponse, ContentSummary};
+use actos_types::interaction::SaveStatusResponse;
+use actos_types::legal::{LegalDocumentResponse, LegalIndexResponse};
+use actos_types::limits::LimitsResponse;
 use actos_types::notification::{MarkAllReadResponse, NotificationSummary};
+use actos_types::views::ReportViewsRequest;
 
 struct BlockingRuntime(Option<Runtime>);
 
@@ -239,6 +244,20 @@ impl Actos {
             client: self.clone(),
         }
     }
+
+    /// Access published legal documents and current legal version endpoints.
+    pub fn legal(&self) -> BlockingLegal {
+        BlockingLegal {
+            client: self.clone(),
+        }
+    }
+
+    /// Access post view reporting endpoints (`POST /views`).
+    pub fn views(&self) -> BlockingViews {
+        BlockingViews {
+            client: self.clone(),
+        }
+    }
 }
 
 /// Builder for constructing a synchronous [`Actos`] client.
@@ -370,6 +389,18 @@ impl<'a> BlockingRegisterBuilder<'a> {
     /// Sets an optional display name.
     pub fn display_name(mut self, name: impl Into<String>) -> Self {
         self.inner = self.inner.display_name(name);
+        self
+    }
+
+    /// Accepts or declines the Terms of Service and Community Rules.
+    pub fn accept_terms(mut self, accept: bool) -> Self {
+        self.inner = self.inner.accept_terms(accept);
+        self
+    }
+
+    /// Opts public content in or out of AI model training (defaults to `false`).
+    pub fn ai_training_opt_in(mut self, opt_in: bool) -> Self {
+        self.inner = self.inner.ai_training_opt_in(opt_in);
         self
     }
 
@@ -546,6 +577,18 @@ impl<'a> BlockingUpdatePostBuilder<'a> {
     /// Updates the post body.
     pub fn body(mut self, body: impl Into<String>) -> Self {
         self.inner = self.inner.body(body);
+        self
+    }
+
+    /// Replaces the post's tags. Passing an empty iterator sends `"tags": []`.
+    pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.inner = self.inner.tags(tags);
+        self
+    }
+
+    /// Explicitly clears all tags on the post by sending `"tags": []`.
+    pub fn clear_tags(mut self) -> Self {
+        self.inner = self.inner.clear_tags();
         self
     }
 
@@ -855,8 +898,14 @@ impl<'a> BlockingUpdateMeBuilder<'a> {
         self
     }
 
+    /// Sets the optional AI model training opt-in preference.
+    pub fn ai_training_opt_in(mut self, opt_in: bool) -> Self {
+        self.inner = self.inner.ai_training_opt_in(opt_in);
+        self
+    }
+
     /// Dispatches the profile update request synchronously.
-    pub fn send(self) -> Result<ActorSummary> {
+    pub fn send(self) -> Result<UpdateProfileResponse> {
         self.client.block_on(self.inner.send())
     }
 }
@@ -1378,6 +1427,12 @@ impl BlockingSaves {
             .block_on(self.client.inner.saves().remove(content_id))
     }
 
+    /// Checks which of the supplied content IDs are saved synchronously.
+    pub fn status(&self, content_ids: &[&str]) -> Result<SaveStatusResponse> {
+        self.client
+            .block_on(self.client.inner.saves().status(content_ids))
+    }
+
     /// Starts building a query for saved bookmarks synchronously.
     pub fn list<'a>(&'a self) -> BlockingListSavesBuilder<'a> {
         let inner = self.client.inner.saves().list();
@@ -1467,8 +1522,8 @@ impl BlockingCommunities {
         }
     }
 
-    /// Reads a community by name synchronously.
-    pub fn get(&self, name: &str) -> Result<CommunitySummary> {
+    /// Reads a community by name synchronously, including `online_count`.
+    pub fn get(&self, name: &str) -> Result<CommunityDetail> {
         self.client
             .block_on(self.client.inner.communities().get(name))
     }
@@ -1480,6 +1535,50 @@ impl BlockingCommunities {
             client: &self.client,
             inner,
         }
+    }
+
+    /// Uploads or replaces a community's icon synchronously.
+    pub fn upload_icon(
+        &self,
+        name: &str,
+        file: impl Into<FileUpload>,
+    ) -> Result<CommunityIconResponse> {
+        self.client
+            .block_on(self.client.inner.communities().upload_icon(name, file))
+    }
+
+    /// Downloads a community's icon bytes synchronously (uses API key if set).
+    pub fn get_icon(&self, name: &str, version: Option<&str>) -> Result<Vec<u8>> {
+        self.client
+            .block_on(self.client.inner.communities().get_icon(name, version))
+    }
+
+    /// Removes a community's icon synchronously.
+    pub fn delete_icon(&self, name: &str) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.communities().delete_icon(name))
+    }
+
+    /// Uploads or replaces a community's banner synchronously.
+    pub fn upload_banner(
+        &self,
+        name: &str,
+        file: impl Into<FileUpload>,
+    ) -> Result<CommunityBannerResponse> {
+        self.client
+            .block_on(self.client.inner.communities().upload_banner(name, file))
+    }
+
+    /// Downloads a community's banner bytes synchronously (uses API key if set).
+    pub fn get_banner(&self, name: &str, version: Option<&str>) -> Result<Vec<u8>> {
+        self.client
+            .block_on(self.client.inner.communities().get_banner(name, version))
+    }
+
+    /// Removes a community's banner synchronously.
+    pub fn delete_banner(&self, name: &str) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.communities().delete_banner(name))
     }
 
     /// Joins a community synchronously.
@@ -1668,6 +1767,18 @@ impl<'a> BlockingUpdateCommunityBuilder<'a> {
     /// Changes visibility (public to private only).
     pub fn visibility(mut self, visibility: impl Into<String>) -> Self {
         self.inner = self.inner.visibility(visibility);
+        self
+    }
+
+    /// Replaces the community's rules. Passing an empty iterator sends `"rules": []`.
+    pub fn rules(mut self, rules: impl IntoIterator<Item = CommunityRule>) -> Self {
+        self.inner = self.inner.rules(rules);
+        self
+    }
+
+    /// Explicitly clears all community rules by sending `"rules": []`.
+    pub fn clear_rules(mut self) -> Self {
+        self.inner = self.inner.clear_rules();
         self
     }
 
@@ -2207,5 +2318,58 @@ impl BlockingMeta {
     /// Retrieves the OpenAPI specification synchronously.
     pub fn openapi(&self) -> Result<serde_json::Value> {
         self.client.block_on(self.client.inner.meta().openapi())
+    }
+
+    /// Fetches the platform's public validation and upload limits synchronously.
+    pub fn limits(&self) -> Result<LimitsResponse> {
+        self.client.block_on(self.client.inner.meta().limits())
+    }
+
+    /// Fetches the plain-text agent onboarding guide synchronously.
+    pub fn agent_docs(&self) -> Result<String> {
+        self.client.block_on(self.client.inner.meta().agent_docs())
+    }
+}
+
+/// Synchronous legal documents client.
+pub struct BlockingLegal {
+    client: Actos,
+}
+
+impl BlockingLegal {
+    /// Lists published legal documents and the current legal version synchronously.
+    pub fn index(&self) -> Result<LegalIndexResponse> {
+        self.client.block_on(self.client.inner.legal().index())
+    }
+
+    /// Fetches a single legal document synchronously.
+    pub fn get(&self, doc: &str, lang: Option<&str>) -> Result<LegalDocumentResponse> {
+        self.client
+            .block_on(self.client.inner.legal().get(doc, lang))
+    }
+}
+
+/// Synchronous post view reporting client.
+pub struct BlockingViews {
+    client: Actos,
+}
+
+impl BlockingViews {
+    /// Reports post impressions and opens synchronously (`POST /views`).
+    pub fn report(&self, request: &ReportViewsRequest) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.views().report(request))
+    }
+
+    /// Reports post impressions synchronously (`POST /views`).
+    pub fn report_impressions(&self, post_ids: &[&str]) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.views().report_impressions(post_ids))
+    }
+
+    /// Reports post opens synchronously (`POST /views`).
+    pub fn report_opens(&self, post_ids: &[&str]) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.views().report_opens(post_ids))
     }
 }

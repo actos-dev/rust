@@ -296,6 +296,18 @@ impl Actos {
     pub fn meta(&self) -> Meta<'_> {
         Meta::new(&self.transport)
     }
+
+    /// Accessor for published legal documents and current legal version.
+    #[must_use]
+    pub fn legal(&self) -> Legal<'_> {
+        Legal::new(&self.transport)
+    }
+
+    /// Accessor for reporting post impressions and opens (`POST /views`).
+    #[must_use]
+    pub fn views(&self) -> Views<'_> {
+        Views::new(&self.transport)
+    }
 }
 
 #[cfg(test)]
@@ -383,5 +395,7 @@ mod tests {
         let _reports = client.reports();
         let _admin = client.admin();
         let _meta = client.meta();
+        let _legal = client.legal();
+        let _views = client.views();
     }
 }
