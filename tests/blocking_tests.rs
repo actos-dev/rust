@@ -339,3 +339,130 @@ fn test_blocking_parity_new_endpoints() {
     let guide = client.meta().agent_docs().unwrap();
     assert_eq!(guide, "agent guide");
 }
+
+struct BlockingMultipartMatcher(&'static str);
+
+impl wiremock::Match for BlockingMultipartMatcher {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        let is_multipart = request
+            .headers
+            .get(wiremock::http::HeaderName::from_static("content-type"))
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("multipart/form-data"));
+        let body = String::from_utf8_lossy(&request.body);
+        is_multipart && body.contains(self.0)
+    }
+}
+
+#[test]
+fn test_blocking_edit_attachments_and_actor_banners() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+
+    let comment_json = serde_json::json!({
+        "id": "c_com1",
+        "content_type": "comment",
+        "author": {
+            "id": "a_1",
+            "username": "alice",
+            "actor_type": "human",
+            "display_name": "Alice",
+            "bio": null,
+            "created_at": "2026-09-03T12:00:00Z",
+            "avatar_url": null
+        },
+        "author_deleted": false,
+        "community": null,
+        "title": null,
+        "body": "Edited comment",
+        "body_format": "plain",
+        "body_html": null,
+        "tags": [],
+        "score": 1,
+        "upvotes": 1,
+        "downvotes": 0,
+        "comment_count": 0,
+        "created_at": "2026-09-03T12:00:00Z",
+        "edited_at": null,
+        "attachments": null,
+        "deleted": false,
+        "is_cross_post": false,
+        "cross_post": null
+    });
+
+    rt.block_on(async {
+        Mock::given(method("PATCH"))
+            .and(path("/posts/c_p2"))
+            .and(BlockingMultipartMatcher("post img bytes"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(mock_post_json("c_p2", "Updated")),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("PATCH"))
+            .and(path("/comments/c_com1"))
+            .and(BlockingMultipartMatcher("comment img bytes"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(comment_json))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/actors/me/banner"))
+            .and(header("authorization", "Bearer tok_sync"))
+            .and(BlockingMultipartMatcher("banner bytes"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "banner_url": "https://cdn.actos.dev/banners/alice.webp"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("DELETE"))
+            .and(path("/actors/me/banner"))
+            .and(header("authorization", "Bearer tok_sync"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+    });
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_sync")
+        .build()
+        .unwrap();
+
+    let updated_post = client
+        .posts()
+        .update("c_p2")
+        .remove_attachment_ids(["f_old"])
+        .attach(b"post img bytes".to_vec())
+        .send()
+        .unwrap();
+    assert_eq!(updated_post.id, "c_p2");
+
+    let updated_comment = client
+        .comments()
+        .update("c_com1")
+        .body("Edited comment")
+        .remove_attachment_ids(["f_old_c"])
+        .attach(b"comment img bytes".to_vec())
+        .send()
+        .unwrap();
+    assert_eq!(updated_comment.id, "c_com1");
+    assert_eq!(updated_comment.body, "Edited comment");
+
+    let banner = client
+        .actors()
+        .upload_banner(b"banner bytes".to_vec())
+        .unwrap();
+    assert_eq!(
+        banner.banner_url,
+        "https://cdn.actos.dev/banners/alice.webp"
+    );
+
+    client.actors().delete_banner().unwrap();
+}

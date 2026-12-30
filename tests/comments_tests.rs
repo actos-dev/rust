@@ -311,7 +311,9 @@ async fn test_update_and_delete_comment() {
 
     let updated = client
         .comments()
-        .update("c_mod", "Updated comment text")
+        .update("c_mod")
+        .body("Updated comment text")
+        .send()
         .await
         .unwrap();
     assert_eq!(updated.body, "Updated comment text");
@@ -376,4 +378,147 @@ impl wiremock::Match for QueryParamMissing {
 }
 fn query_param_missing(name: &'static str) -> QueryParamMissing {
     QueryParamMissing { name }
+}
+
+struct CommentUpdateMultipartMatcher {
+    expected_payload: serde_json::Value,
+    expected_file_marker: &'static str,
+}
+
+impl wiremock::Match for CommentUpdateMultipartMatcher {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        let is_multipart = request
+            .headers
+            .get(wiremock::http::HeaderName::from_static("content-type"))
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("multipart/form-data"));
+        if !is_multipart {
+            return false;
+        }
+        let body = String::from_utf8_lossy(&request.body);
+        if !body.contains("name=\"payload\"")
+            || !body.contains("name=\"files\"")
+            || !body.contains(self.expected_file_marker)
+        {
+            return false;
+        }
+        let Some(start) = body.find("name=\"payload\"") else {
+            return false;
+        };
+        let after = &body[start..];
+        let Some(header_end) = after.find("\r\n\r\n") else {
+            return false;
+        };
+        let rest = &after[header_end + 4..];
+        let payload_end = rest.find("\r\n--").unwrap_or(rest.len());
+        let Ok(actual) = serde_json::from_str::<serde_json::Value>(&rest[..payload_end]) else {
+            return false;
+        };
+        actual == self.expected_payload
+    }
+}
+
+#[tokio::test]
+async fn test_update_comment_remove_attachment_ids_json() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("PATCH"))
+        .and(path("/comments/c_rm"))
+        .and(header("authorization", "Bearer tok_123"))
+        .and(body_json(serde_json::json!({
+            "remove_attachment_ids": ["f_1"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_comment(
+            "c_rm",
+            "Existing text",
+            false,
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_123")
+        .build()
+        .unwrap();
+
+    let updated = client
+        .comments()
+        .update("c_rm")
+        .remove_attachment_ids(["f_1"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(updated.id, "c_rm");
+    assert_eq!(updated.body, "Existing text");
+}
+
+#[tokio::test]
+async fn test_update_comment_add_and_replace_attachments_multipart() {
+    let server = MockServer::start().await;
+
+    // 1. Add only: payload must be `{}`
+    Mock::given(method("PATCH"))
+        .and(path("/comments/c_add"))
+        .and(header("authorization", "Bearer tok_123"))
+        .and(CommentUpdateMultipartMatcher {
+            expected_payload: serde_json::json!({}),
+            expected_file_marker: "comment img bytes",
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_comment(
+            "c_add",
+            "Kept body",
+            false,
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 2. Replace attachment + update body
+    Mock::given(method("PATCH"))
+        .and(path("/comments/c_rep"))
+        .and(header("authorization", "Bearer tok_123"))
+        .and(CommentUpdateMultipartMatcher {
+            expected_payload: serde_json::json!({
+                "body": "Replaced body",
+                "remove_attachment_ids": ["f_old"]
+            }),
+            expected_file_marker: "replacement comment img",
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_comment(
+            "c_rep",
+            "Replaced body",
+            false,
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_123")
+        .build()
+        .unwrap();
+
+    let added = client
+        .comments()
+        .update("c_add")
+        .attach(b"comment img bytes".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(added.id, "c_add");
+
+    let replaced = client
+        .comments()
+        .update("c_rep")
+        .body("Replaced body")
+        .remove_attachment_ids(["f_old"])
+        .files([b"replacement comment img".to_vec()])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replaced.id, "c_rep");
+    assert_eq!(replaced.body, "Replaced body");
 }

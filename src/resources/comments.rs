@@ -87,17 +87,20 @@ impl<'a> Comments<'a> {
         self.transport.execute_json(builder).await
     }
 
-    /// Updates the body text of a comment via `PATCH /comments/{id}`. Requires authentication.
-    pub async fn update(&self, id: &str, body: impl Into<String>) -> Result<ContentSummary> {
-        let path = format!("/comments/{id}");
-        let req_body = serde_json::json!({
-            "body": body.into(),
-        });
-        let builder = self
-            .transport
-            .request(Method::PATCH, &path)?
-            .json(&req_body);
-        self.transport.execute_json(builder).await
+    /// Starts building a request to update a comment's text or attachments via `PATCH /comments/{id}`. Requires authentication.
+    ///
+    /// At least one of [`.body(..)`](UpdateCommentBuilder::body),
+    /// [`.remove_attachment_ids(..)`](UpdateCommentBuilder::remove_attachment_ids),
+    /// or [`.files(..)`](UpdateCommentBuilder::files) / [`.attach(..)`](UpdateCommentBuilder::attach)
+    /// must be supplied.
+    pub fn update(&self, id: impl Into<String>) -> UpdateCommentBuilder<'a> {
+        UpdateCommentBuilder {
+            transport: self.transport,
+            id: id.into(),
+            body: None,
+            remove_attachment_ids: Vec::new(),
+            files: Vec::new(),
+        }
     }
 
     /// Soft-deletes a comment via `DELETE /comments/{id}`. Requires authentication.
@@ -186,6 +189,90 @@ impl<'a> CreateCommentBuilder<'a> {
             builder = builder.header("Idempotency-Key", key);
         }
 
+        self.transport.execute_json(builder).await
+    }
+}
+
+/// Builder for updating a comment via `PATCH /comments/{id}`.
+#[derive(Debug)]
+#[must_use = "builders do nothing until .send().await is called"]
+pub struct UpdateCommentBuilder<'a> {
+    transport: &'a Transport,
+    id: String,
+    body: Option<String>,
+    remove_attachment_ids: Vec<String>,
+    files: Vec<FileUpload>,
+}
+
+impl<'a> UpdateCommentBuilder<'a> {
+    /// Sets a new comment body text.
+    ///
+    /// Leaving this method uncalled omits `"body"` so the existing text is kept.
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// Marks existing attachments (`f_...` IDs) for removal.
+    ///
+    /// Unlisted attachments are kept. Removing and attaching new files in the
+    /// same request replaces those attachments. Passing an empty iterator (or
+    /// leaving this uncalled) omits `"remove_attachment_ids"`.
+    pub fn remove_attachment_ids(
+        mut self,
+        ids: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.remove_attachment_ids
+            .extend(ids.into_iter().map(Into::into));
+        self
+    }
+
+    /// Attaches one or more new image files to append to the comment.
+    ///
+    /// When files are present, the request is sent as `multipart/form-data`
+    /// with a required `payload` JSON part (`{}` if only adding images) plus
+    /// one `files` part per image; without files it is plain JSON. At most
+    /// four images may remain on the comment after the edit.
+    pub fn files(mut self, files: impl IntoIterator<Item = impl Into<FileUpload>>) -> Self {
+        self.files.extend(files.into_iter().map(Into::into));
+        self
+    }
+
+    /// Attaches a single new image file to append to the comment.
+    pub fn attach(mut self, file: impl Into<FileUpload>) -> Self {
+        self.files.push(file.into());
+        self
+    }
+
+    /// Submits the updates and returns the updated [`ContentSummary`].
+    pub async fn send(self) -> Result<ContentSummary> {
+        let mut patch_map = serde_json::Map::new();
+        if let Some(b) = self.body {
+            patch_map.insert("body".to_string(), serde_json::Value::String(b));
+        }
+        if !self.remove_attachment_ids.is_empty() {
+            patch_map.insert(
+                "remove_attachment_ids".to_string(),
+                serde_json::Value::Array(
+                    self.remove_attachment_ids
+                        .into_iter()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
+        }
+
+        let path = format!("/comments/{}", self.id);
+        let builder = if self.files.is_empty() {
+            self.transport
+                .request(Method::PATCH, &path)?
+                .json(&patch_map)
+        } else {
+            let form = build_content_form(serde_json::Value::Object(patch_map), self.files)?;
+            self.transport
+                .request(Method::PATCH, &path)?
+                .multipart(form)
+        };
         self.transport.execute_json(builder).await
     }
 }

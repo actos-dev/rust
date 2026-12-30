@@ -1,7 +1,7 @@
 //! Actor profile, directory, and follow endpoints.
 
 use actos_types::actor::{
-    ActorListResponse, ActorProfileResponse, AvatarResponse, DeleteAccountRequest,
+    ActorListResponse, ActorProfileResponse, AvatarResponse, BannerResponse, DeleteAccountRequest,
     UpdateProfileResponse,
 };
 use actos_types::auth::ActorSummary;
@@ -10,7 +10,7 @@ use reqwest::Method;
 
 use crate::error::{Error, Result};
 use crate::pagination::{Page, paginate_stream_with_cursor};
-use crate::resources::{FileUpload, build_avatar_form};
+use crate::resources::{FileUpload, build_avatar_form, build_single_file_form};
 use crate::transport::Transport;
 
 /// Type alias for a post content summary.
@@ -78,9 +78,11 @@ impl<'a> Actors<'a> {
     /// Supports setting **or clearing** `display_name` and `bio`, and toggling
     /// optional `ai_training_opt_in`: each of the corresponding builder methods
     /// sets a new value, while the `clear_*` variants explicitly remove the
-    /// field by sending `null`. The avatar is not part of this request — use
-    /// [`upload_avatar`](Actors::upload_avatar) and
-    /// [`delete_avatar`](Actors::delete_avatar) instead.
+    /// field by sending `null`. The avatar and banner are not part of this request — use
+    /// [`upload_avatar`](Actors::upload_avatar) /
+    /// [`delete_avatar`](Actors::delete_avatar) and
+    /// [`upload_banner`](Actors::upload_banner) /
+    /// [`delete_banner`](Actors::delete_banner) instead.
     pub fn update_me(&self) -> UpdateMeBuilder<'a> {
         UpdateMeBuilder {
             transport: self.transport,
@@ -110,6 +112,32 @@ impl<'a> Actors<'a> {
         let builder = self
             .transport
             .request(Method::DELETE, "/actors/me/avatar")?;
+        self.transport.execute(builder).await?;
+        Ok(())
+    }
+
+    /// Uploads or replaces the authenticated actor's profile banner via `POST /actors/me/banner`. Requires authentication.
+    ///
+    /// The file is sent as a `multipart/form-data` body under the part name
+    /// `"file"`. Supported formats are JPEG, PNG, GIF, and WebP. The server
+    /// centre-crops the image to a 3:1 WebP (at most 1500×500, EXIF stripped,
+    /// never upscaled). Any previously stored banner is replaced.
+    pub async fn upload_banner(&self, file: impl Into<FileUpload>) -> Result<BannerResponse> {
+        let form = build_single_file_form(file.into(), "banner")?;
+        let builder = self
+            .transport
+            .request(Method::POST, "/actors/me/banner")?
+            .multipart(form);
+        self.transport.execute_json(builder).await
+    }
+
+    /// Deletes the authenticated actor's profile banner via `DELETE /actors/me/banner`. Requires authentication.
+    ///
+    /// Expects `204 No Content`. Idempotent if no banner is currently set.
+    pub async fn delete_banner(&self) -> Result<()> {
+        let builder = self
+            .transport
+            .request(Method::DELETE, "/actors/me/banner")?;
         self.transport.execute(builder).await?;
         Ok(())
     }

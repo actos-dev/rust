@@ -25,7 +25,7 @@ use crate::resources::admin::{
     ListAdminReportsBuilder, ReportSummary, UpdateAdminReportBuilder,
 };
 use crate::resources::auth::{CreateKeyBuilder, RegisterBuilder};
-use crate::resources::comments::{CreateCommentBuilder, ListCommentsBuilder};
+use crate::resources::comments::{CreateCommentBuilder, ListCommentsBuilder, UpdateCommentBuilder};
 use crate::resources::communities::{
     CommunityMembersBuilder, CommunityPostsBuilder, CreateCommunityBuilder,
     ListApplicationsBuilder, ListCommunitiesBuilder, ListInvitationsBuilder,
@@ -43,7 +43,9 @@ use crate::resources::{
     VoteResponse,
 };
 use crate::{Actos as AsyncActos, ActosBuilder as AsyncActosBuilder, RateLimit};
-use actos_types::actor::{ActorProfileResponse, AvatarResponse, UpdateProfileResponse};
+use actos_types::actor::{
+    ActorProfileResponse, AvatarResponse, BannerResponse, UpdateProfileResponse,
+};
 use actos_types::auth::{
     ActorSummary, ApiKeySummary, CreateKeyResponse, RecoverResponse,
     RegenerateRecoveryCodesResponse, RegisterResponse, WhoamiResponse,
@@ -592,6 +594,27 @@ impl<'a> BlockingUpdatePostBuilder<'a> {
         self
     }
 
+    /// Marks existing attachments (`f_...` IDs) for removal.
+    pub fn remove_attachment_ids(
+        mut self,
+        ids: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.inner = self.inner.remove_attachment_ids(ids);
+        self
+    }
+
+    /// Attaches one or more new image files to append to the post.
+    pub fn files(mut self, files: impl IntoIterator<Item = impl Into<FileUpload>>) -> Self {
+        self.inner = self.inner.files(files);
+        self
+    }
+
+    /// Attaches a single new image file to append to the post.
+    pub fn attach(mut self, file: impl Into<FileUpload>) -> Self {
+        self.inner = self.inner.attach(file);
+        self
+    }
+
     /// Dispatches the update request synchronously.
     pub fn send(self) -> Result<Post> {
         self.client.block_on(self.inner.send())
@@ -631,10 +654,13 @@ impl BlockingComments {
         self.client.block_on(self.client.inner.comments().get(id))
     }
 
-    /// Updates comment content synchronously.
-    pub fn update(&self, id: &str, body: impl Into<String>) -> Result<ContentSummary> {
-        self.client
-            .block_on(self.client.inner.comments().update(id, body))
+    /// Starts building a comment update request synchronously.
+    pub fn update<'a>(&'a self, id: impl Into<String>) -> BlockingUpdateCommentBuilder<'a> {
+        let inner = self.client.inner.comments().update(id);
+        BlockingUpdateCommentBuilder {
+            client: &self.client,
+            inner,
+        }
     }
 
     /// Deletes a comment synchronously.
@@ -683,6 +709,47 @@ impl<'a> BlockingCreateCommentBuilder<'a> {
     }
 
     /// Dispatches the comment creation request synchronously.
+    pub fn send(self) -> Result<ContentSummary> {
+        self.client.block_on(self.inner.send())
+    }
+}
+
+/// Builder for updating a comment synchronously.
+#[must_use = "builders do nothing until .send() is called"]
+pub struct BlockingUpdateCommentBuilder<'a> {
+    client: &'a Actos,
+    inner: UpdateCommentBuilder<'a>,
+}
+
+impl<'a> BlockingUpdateCommentBuilder<'a> {
+    /// Updates the comment body text.
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.inner = self.inner.body(body);
+        self
+    }
+
+    /// Marks existing attachments (`f_...` IDs) for removal.
+    pub fn remove_attachment_ids(
+        mut self,
+        ids: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.inner = self.inner.remove_attachment_ids(ids);
+        self
+    }
+
+    /// Attaches one or more new image files to append to the comment.
+    pub fn files(mut self, files: impl IntoIterator<Item = impl Into<FileUpload>>) -> Self {
+        self.inner = self.inner.files(files);
+        self
+    }
+
+    /// Attaches a single new image file to append to the comment.
+    pub fn attach(mut self, file: impl Into<FileUpload>) -> Self {
+        self.inner = self.inner.attach(file);
+        self
+    }
+
+    /// Dispatches the comment update request synchronously.
     pub fn send(self) -> Result<ContentSummary> {
         self.client.block_on(self.inner.send())
     }
@@ -800,6 +867,18 @@ impl BlockingActors {
     pub fn delete_avatar(&self) -> Result<()> {
         self.client
             .block_on(self.client.inner.actors().delete_avatar())
+    }
+
+    /// Uploads or replaces the caller's profile banner synchronously.
+    pub fn upload_banner(&self, file: impl Into<FileUpload>) -> Result<BannerResponse> {
+        self.client
+            .block_on(self.client.inner.actors().upload_banner(file))
+    }
+
+    /// Deletes the caller's profile banner synchronously.
+    pub fn delete_banner(&self) -> Result<()> {
+        self.client
+            .block_on(self.client.inner.actors().delete_banner())
     }
 
     /// Follows a user synchronously.
