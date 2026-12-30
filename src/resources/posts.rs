@@ -75,7 +75,7 @@ impl<'a> Posts<'a> {
         }
     }
 
-    /// Starts building a request to update an existing post's title, body, or tags via `PATCH /posts/{id}`. Requires authentication.
+    /// Starts building a request to update an existing post's title, body, tags, or attachments via `PATCH /posts/{id}`. Requires authentication.
     pub fn update(&self, id: impl Into<String>) -> UpdatePostBuilder<'a> {
         UpdatePostBuilder {
             transport: self.transport,
@@ -83,6 +83,8 @@ impl<'a> Posts<'a> {
             title: None,
             body: None,
             tags: None,
+            remove_attachment_ids: Vec::new(),
+            files: Vec::new(),
         }
     }
 
@@ -273,6 +275,8 @@ pub struct UpdatePostBuilder<'a> {
     title: Option<String>,
     body: Option<String>,
     tags: Option<Vec<String>>,
+    remove_attachment_ids: Vec<String>,
+    files: Vec<FileUpload>,
 }
 
 impl<'a> UpdatePostBuilder<'a> {
@@ -303,6 +307,37 @@ impl<'a> UpdatePostBuilder<'a> {
         self
     }
 
+    /// Marks existing attachments (`f_...` IDs) for removal.
+    ///
+    /// Unlisted attachments are kept. Removing and attaching new files in the
+    /// same request replaces those attachments. Passing an empty iterator (or
+    /// leaving this uncalled) omits `"remove_attachment_ids"`.
+    pub fn remove_attachment_ids(
+        mut self,
+        ids: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.remove_attachment_ids
+            .extend(ids.into_iter().map(Into::into));
+        self
+    }
+
+    /// Attaches one or more new image files to append to the post.
+    ///
+    /// When files are present, the request is sent as `multipart/form-data`
+    /// with a required `payload` JSON part (`{}` if only adding images) plus
+    /// one `files` part per image; without files it is plain JSON. At most
+    /// four images may remain on the post after the edit.
+    pub fn files(mut self, files: impl IntoIterator<Item = impl Into<FileUpload>>) -> Self {
+        self.files.extend(files.into_iter().map(Into::into));
+        self
+    }
+
+    /// Attaches a single new image file to append to the post.
+    pub fn attach(mut self, file: impl Into<FileUpload>) -> Self {
+        self.files.push(file.into());
+        self
+    }
+
     /// Submits the updates and returns the updated [`Post`].
     pub async fn send(self) -> Result<Post> {
         let mut patch_map = serde_json::Map::new();
@@ -318,12 +353,29 @@ impl<'a> UpdatePostBuilder<'a> {
                 serde_json::Value::Array(tags.into_iter().map(serde_json::Value::String).collect()),
             );
         }
+        if !self.remove_attachment_ids.is_empty() {
+            patch_map.insert(
+                "remove_attachment_ids".to_string(),
+                serde_json::Value::Array(
+                    self.remove_attachment_ids
+                        .into_iter()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
+        }
 
         let path = format!("/posts/{}", self.id);
-        let builder = self
-            .transport
-            .request(Method::PATCH, &path)?
-            .json(&patch_map);
+        let builder = if self.files.is_empty() {
+            self.transport
+                .request(Method::PATCH, &path)?
+                .json(&patch_map)
+        } else {
+            let form = build_content_form(serde_json::Value::Object(patch_map), self.files)?;
+            self.transport
+                .request(Method::PATCH, &path)?
+                .multipart(form)
+        };
         self.transport.execute_json(builder).await
     }
 }
@@ -347,7 +399,8 @@ pub(crate) fn synthesize_partial_post(mut val: serde_json::Value) -> Result<Post
                 "display_name": null,
                 "bio": null,
                 "created_at": "",
-                "avatar_url": null
+                "avatar_url": null,
+                "banner_url": null
             })
         });
         map.entry("author_deleted")

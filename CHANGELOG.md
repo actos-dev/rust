@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2026-12-30
+
+Syncs the SDK with backend **0.5.0** (`actos-types = "0.5"`).
+
+### Added
+- **Editing post & comment attachments (`#8`)**: `UpdatePostBuilder` and the new `UpdateCommentBuilder` (async & blocking) now support `remove_attachment_ids(..)`, `files(..)`, and `attach(..)`. Requests with files are sent as `multipart/form-data` (`payload` JSON part, `{}` if only adding images, plus repeated `files` parts); requests without files stay `application/json`.
+- **Actor profile banners (`#9`)**: `BannerResponse` re-export, `ActorSummary.banner_url` (from `actos-types 0.5`), and `actors().upload_banner(file)` / `actors().delete_banner()` (`POST`/`DELETE /actors/me/banner`, async & blocking).
+
+### Changed
+- `actos-types` dependency `0.4` -> `0.5`; crate version `0.4.0` -> `0.5.0`.
+- `Comments::update(id)` (async & blocking) now returns `UpdateCommentBuilder` / `BlockingUpdateCommentBuilder` instead of taking `body` directly, matching `Posts::update(id)`.
+- `synthesize_partial_post` default `author` now includes `"banner_url": null`.
+
+---
+
 ## [0.4.0] - 2026-12-30
 
 Syncs the SDK with backend **0.4.0** (`actos-types = "0.4"`).

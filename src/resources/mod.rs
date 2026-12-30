@@ -101,9 +101,10 @@ impl<const N: usize> From<&[u8; N]> for FileUpload {
     }
 }
 
-/// Builds the `multipart/form-data` body used by `POST /posts` and
-/// `POST /posts/{id}/comments`: one JSON part named `payload` plus one or
-/// more file parts named `files`.
+/// Builds the `multipart/form-data` body used by `POST /posts`,
+/// `PATCH /posts/{id}`, `POST /posts/{id}/comments`, and
+/// `PATCH /comments/{id}`: one JSON part named `payload` plus one or more
+/// file parts named `files`.
 pub(crate) fn build_content_form(
     payload: serde_json::Value,
     files: Vec<FileUpload>,
@@ -129,8 +130,9 @@ pub(crate) fn build_content_form(
 }
 
 /// Builds the `multipart/form-data` body for single-file endpoints
-/// (`POST /actors/me/avatar`, `POST /communities/{name}/icon`,
-/// `POST /communities/{name}/banner`): a single file part named `file`.
+/// (`POST /actors/me/avatar`, `POST /actors/me/banner`,
+/// `POST /communities/{name}/icon`, `POST /communities/{name}/banner`):
+/// a single file part named `file`.
 pub(crate) fn build_single_file_form(
     file: FileUpload,
     default_filename: &str,
@@ -226,7 +228,7 @@ pub use actors::{
     ActorCommentsBuilder, ActorPostsBuilder, Actors, CommentSummary, DeleteMeBuilder, FieldUpdate,
     FollowersBuilder, FollowingBuilder, ListActorsBuilder, Post, UpdateMeBuilder,
 };
-pub use actos_types::actor::{AvatarResponse, UpdateProfileResponse};
+pub use actos_types::actor::{AvatarResponse, BannerResponse, UpdateProfileResponse};
 pub use actos_types::auth::{ConsentSummary, PermissionSummary};
 pub use actos_types::content::{
     CommentDetailResponse, CommentNodeResponse, CommentThreadResponse, CommunityRefSummary,
@@ -248,7 +250,7 @@ pub use admin::{
     ListAdminReportsBuilder, ReportListResponse, UpdateAdminReportBuilder,
 };
 pub use auth::{Auth, CreateKeyBuilder, RegisterBuilder};
-pub use comments::{Comments, CreateCommentBuilder, ListCommentsBuilder};
+pub use comments::{Comments, CreateCommentBuilder, ListCommentsBuilder, UpdateCommentBuilder};
 pub use communities::{
     Communities, CommunityMembersBuilder, CommunityPostsBuilder, CreateCommunityBuilder,
     ListApplicationsBuilder, ListCommunitiesBuilder, ListInvitationsBuilder,

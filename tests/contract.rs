@@ -51,6 +51,7 @@ async fn test_contract_16_points() {
         bio: None,
         created_at: "2026-09-03T12:00:00Z".to_string(),
         avatar_url: None,
+        banner_url: None,
     };
     let dummy_content = actos_types::content::ContentSummary {
         id: "c_1".to_string(),

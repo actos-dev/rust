@@ -649,3 +649,141 @@ async fn test_post_view_counts_and_report_views() {
     client.views().report_impressions(&["c_3"]).await.unwrap();
     client.views().report_opens(&["c_4"]).await.unwrap();
 }
+
+struct UpdateMultipartMatcher {
+    expected_payload: serde_json::Value,
+    expected_file_marker: &'static str,
+}
+
+impl Match for UpdateMultipartMatcher {
+    fn matches(&self, request: &Request) -> bool {
+        let is_multipart = request
+            .headers
+            .get(wiremock::http::HeaderName::from_static("content-type"))
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("multipart/form-data"));
+        if !is_multipart {
+            return false;
+        }
+        let body = String::from_utf8_lossy(&request.body);
+        if !body.contains("name=\"payload\"")
+            || !body.contains("name=\"files\"")
+            || !body.contains(self.expected_file_marker)
+        {
+            return false;
+        }
+        let Some(start) = body.find("name=\"payload\"") else {
+            return false;
+        };
+        let after = &body[start..];
+        let Some(header_end) = after.find("\r\n\r\n") else {
+            return false;
+        };
+        let payload_start = header_end + 4;
+        let rest = &after[payload_start..];
+        let payload_end = rest.find("\r\n--").unwrap_or(rest.len());
+        let Ok(actual) = serde_json::from_str::<serde_json::Value>(&rest[..payload_end]) else {
+            return false;
+        };
+        actual == self.expected_payload
+    }
+}
+
+#[tokio::test]
+async fn test_update_post_remove_attachment_ids_json() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_att_rm"))
+        .and(body_json(serde_json::json!({
+            "remove_attachment_ids": ["f_1", "f_2"]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(mock_post("c_att_rm", "Title", "Body")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_123")
+        .build()
+        .unwrap();
+
+    let updated = client
+        .posts()
+        .update("c_att_rm")
+        .remove_attachment_ids(["f_1", "f_2"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(updated.id, "c_att_rm");
+}
+
+#[tokio::test]
+async fn test_update_post_add_and_replace_attachments_multipart() {
+    let server = MockServer::start().await;
+
+    // 1. Add only: payload must be `{}`
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_att_add"))
+        .and(UpdateMultipartMatcher {
+            expected_payload: serde_json::json!({}),
+            expected_file_marker: "new image bytes",
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_post(
+            "c_att_add",
+            "Title",
+            "Body",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 2. Replace + edit title
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_att_rep"))
+        .and(UpdateMultipartMatcher {
+            expected_payload: serde_json::json!({
+                "title": "New Title",
+                "remove_attachment_ids": ["f_old"]
+            }),
+            expected_file_marker: "replacement image bytes",
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_post(
+            "c_att_rep",
+            "New Title",
+            "Body",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_123")
+        .build()
+        .unwrap();
+
+    let added = client
+        .posts()
+        .update("c_att_add")
+        .attach(b"new image bytes".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(added.id, "c_att_add");
+
+    let replaced = client
+        .posts()
+        .update("c_att_rep")
+        .title("New Title")
+        .remove_attachment_ids(["f_old"])
+        .files([b"replacement image bytes".to_vec()])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replaced.id, "c_att_rep");
+    assert_eq!(replaced.title.as_deref(), Some("New Title"));
+}

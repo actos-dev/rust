@@ -203,14 +203,14 @@ pub use client::{Actos, ActosBuilder};
 pub use error::{Error, RateLimit, Result};
 pub use pagination::{Page, paginate_stream, paginate_stream_with_cursor};
 pub use resources::{
-    AdminActionSummary, AvatarResponse, BanSummary, CURRENT_LEGAL_VERSION, CommunityBannerResponse,
-    CommunityDetail, CommunityIconResponse, CommunityLimits, CommunityRefSummary, CommunityRule,
-    CommunitySummary, ConsentSummary, ContentLimits, CrossPostPreviewSummary, FeedWindow,
-    FileUpload, LegalDocumentLink, LegalDocumentResponse, LegalDocumentsMap, LegalIndexResponse,
-    LegalProblemLinks, LimitsResponse, MediaLimits, MetaVersion, PermissionSummary, Post,
-    ProfileLimits, ReportSummary, ReportViewsRequest, SaveListResponse, SaveStatusResponse,
-    SearchKind, Sort, TagLimits, TagMatch, TagSummary, UpdateProfileResponse, VoteMapResponse,
-    VoteResponse,
+    AdminActionSummary, AvatarResponse, BanSummary, BannerResponse, CURRENT_LEGAL_VERSION,
+    CommunityBannerResponse, CommunityDetail, CommunityIconResponse, CommunityLimits,
+    CommunityRefSummary, CommunityRule, CommunitySummary, ConsentSummary, ContentLimits,
+    CrossPostPreviewSummary, FeedWindow, FileUpload, LegalDocumentLink, LegalDocumentResponse,
+    LegalDocumentsMap, LegalIndexResponse, LegalProblemLinks, LimitsResponse, MediaLimits,
+    MetaVersion, PermissionSummary, Post, ProfileLimits, ReportSummary, ReportViewsRequest,
+    SaveListResponse, SaveStatusResponse, SearchKind, Sort, TagLimits, TagMatch, TagSummary,
+    UpdateProfileResponse, VoteMapResponse, VoteResponse,
 };
 pub use transport::Transport;
 

@@ -353,6 +353,85 @@ async fn test_upload_and_delete_avatar() {
     client.actors().delete_avatar().await.unwrap();
 }
 
+struct BannerFileMatcher;
+
+impl wiremock::Match for BannerFileMatcher {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        let is_multipart = request
+            .headers
+            .get(wiremock::http::HeaderName::from_static("content-type"))
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("multipart/form-data"));
+        let body = String::from_utf8_lossy(&request.body);
+        is_multipart && body.contains("name=\"file\"") && body.contains("banner bytes")
+    }
+}
+
+#[tokio::test]
+async fn test_upload_and_delete_banner_and_profile_banner_url() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/actors/me/banner"))
+        .and(header("authorization", "Bearer token_alice"))
+        .and(BannerFileMatcher)
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "banner_url": "https://cdn.actos.dev/banners/alice.webp"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/actors/me/banner"))
+        .and(header("authorization", "Bearer token_alice"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut actor_with_banner = mock_actor("a_alice", "alice");
+    actor_with_banner["banner_url"] = serde_json::json!("https://cdn.actos.dev/banners/alice.webp");
+
+    Mock::given(method("GET"))
+        .and(path("/actors/alice"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "actor": actor_with_banner,
+            "stats": {
+                "post_count": 1,
+                "comment_count": 2,
+                "total_score": 3,
+                "follower_count": 4,
+                "following_count": 5
+            },
+            "is_following": null
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("token_alice")
+        .build()
+        .unwrap();
+
+    let res = client
+        .actors()
+        .upload_banner(b"banner bytes".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(res.banner_url, "https://cdn.actos.dev/banners/alice.webp");
+
+    let profile = client.actors().get("alice").await.unwrap();
+    assert_eq!(
+        profile.actor.banner_url.as_deref(),
+        Some("https://cdn.actos.dev/banners/alice.webp")
+    );
+
+    client.actors().delete_banner().await.unwrap();
+}
+
 #[tokio::test]
 async fn test_delete_me() {
     let server = MockServer::start().await;
