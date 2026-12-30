@@ -56,6 +56,11 @@ impl<'a> Posts<'a> {
 
     /// Starts building a request to fetch a post by its ID via `GET /posts/{id}`.
     ///
+    /// Reading a single post counts as an **open** on the server automatically.
+    /// Listing posts (feeds, tags, search, communities, actor profiles) does
+    /// **not** count as an impression; use [`Views::report`](crate::resources::Views::report)
+    /// to record impressions and client-side opens.
+    ///
     /// Supports sparse field projection with [`.fields([..])`](GetPostBuilder::fields).
     ///
     /// # Errors
@@ -70,13 +75,14 @@ impl<'a> Posts<'a> {
         }
     }
 
-    /// Starts building a request to update an existing post's title or body via `PATCH /posts/{id}`. Requires authentication.
+    /// Starts building a request to update an existing post's title, body, or tags via `PATCH /posts/{id}`. Requires authentication.
     pub fn update(&self, id: impl Into<String>) -> UpdatePostBuilder<'a> {
         UpdatePostBuilder {
             transport: self.transport,
             id: id.into(),
             title: None,
             body: None,
+            tags: None,
         }
     }
 
@@ -266,6 +272,7 @@ pub struct UpdatePostBuilder<'a> {
     id: String,
     title: Option<String>,
     body: Option<String>,
+    tags: Option<Vec<String>>,
 }
 
 impl<'a> UpdatePostBuilder<'a> {
@@ -281,6 +288,21 @@ impl<'a> UpdatePostBuilder<'a> {
         self
     }
 
+    /// Replaces the post's tags with the supplied list.
+    ///
+    /// Passing an empty iterator sends `"tags": []` and clears all tags.
+    /// Leaving this method uncalled omits `"tags"` so existing tags are kept.
+    pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Explicitly clears all tags on the post by sending `"tags": []`.
+    pub fn clear_tags(mut self) -> Self {
+        self.tags = Some(Vec::new());
+        self
+    }
+
     /// Submits the updates and returns the updated [`Post`].
     pub async fn send(self) -> Result<Post> {
         let mut patch_map = serde_json::Map::new();
@@ -289,6 +311,12 @@ impl<'a> UpdatePostBuilder<'a> {
         }
         if let Some(b) = self.body {
             patch_map.insert("body".to_string(), serde_json::Value::String(b));
+        }
+        if let Some(tags) = self.tags {
+            patch_map.insert(
+                "tags".to_string(),
+                serde_json::Value::Array(tags.into_iter().map(serde_json::Value::String).collect()),
+            );
         }
 
         let path = format!("/posts/{}", self.id);
@@ -337,6 +365,10 @@ pub(crate) fn synthesize_partial_post(mut val: serde_json::Value) -> Result<Post
         map.entry("downvotes")
             .or_insert_with(|| serde_json::json!(0));
         map.entry("comment_count")
+            .or_insert_with(|| serde_json::json!(0));
+        map.entry("impression_count")
+            .or_insert_with(|| serde_json::json!(0));
+        map.entry("open_count")
             .or_insert_with(|| serde_json::json!(0));
         map.entry("created_at")
             .or_insert_with(|| serde_json::Value::String(String::new()));

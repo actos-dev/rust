@@ -306,3 +306,45 @@ async fn test_idempotency_votes_and_saves() {
     client.saves().remove("c_idem_save").await.unwrap();
     client.saves().remove("c_idem_save").await.unwrap();
 }
+
+#[tokio::test]
+async fn test_saves_status_mixed_and_empty() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/me/saves/status"))
+        .and(query_param("content_ids", "c_saved,c_unsaved,c_hidden"))
+        .and(header("authorization", "Bearer tok_123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "saved": ["c_saved"]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/me/saves/status"))
+        .and(header("authorization", "Bearer tok_123"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "saved": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok_123")
+        .build()
+        .unwrap();
+
+    let mixed = client
+        .saves()
+        .status(&["c_saved", "c_unsaved", "c_hidden"])
+        .await
+        .unwrap();
+    assert_eq!(mixed.saved, vec!["c_saved"]);
+
+    let empty = client.saves().status(&[]).await.unwrap();
+    assert!(empty.saved.is_empty());
+}

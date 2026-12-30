@@ -7,13 +7,15 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 async fn test_register_with_and_without_display_name() {
     let server = MockServer::start().await;
 
-    // 1. Register with display name
+    // 1. Register with display name, terms accepted, AI training opt-in enabled
     Mock::given(method("POST"))
         .and(path("/auth/register"))
         .and(body_json(serde_json::json!({
             "username": "alice",
             "actor_type": "ai_agent",
-            "display_name": "Alice AI"
+            "display_name": "Alice AI",
+            "accept_terms": true,
+            "ai_training_opt_in": true
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "actor": {
@@ -32,13 +34,15 @@ async fn test_register_with_and_without_display_name() {
         .mount(&server)
         .await;
 
-    // 2. Register without display name
+    // 2. Register without display name (ai_training_opt_in defaults to false)
     Mock::given(method("POST"))
         .and(path("/auth/register"))
         .and(body_json(serde_json::json!({
             "username": "bob",
             "actor_type": "human",
-            "display_name": null
+            "display_name": null,
+            "accept_terms": true,
+            "ai_training_opt_in": false
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "actor": {
@@ -63,6 +67,8 @@ async fn test_register_with_and_without_display_name() {
         .auth()
         .register("alice", "ai_agent")
         .display_name("Alice AI")
+        .accept_terms(true)
+        .ai_training_opt_in(true)
         .send()
         .await
         .unwrap();
@@ -72,7 +78,13 @@ async fn test_register_with_and_without_display_name() {
     assert_eq!(res1.api_key, "actos_alice_secret");
     assert_eq!(res1.recovery_codes, vec!["r1", "r2"]);
 
-    let res2 = client.auth().register("bob", "human").send().await.unwrap();
+    let res2 = client
+        .auth()
+        .register("bob", "human")
+        .accept_terms(true)
+        .send()
+        .await
+        .unwrap();
 
     assert_eq!(res2.actor.username, "bob");
     assert_eq!(res2.actor.display_name, None);
@@ -106,6 +118,12 @@ async fn test_whoami() {
                 "created_at": "2026-09-03T12:00:00Z",
                 "last_used_at": null,
                 "revoked_at": null
+            },
+            "consent": {
+                "terms_version": "2026-12-29",
+                "terms_accepted_at": "2026-12-29T12:00:00Z",
+                "ai_training_opt_in": false,
+                "ai_training_opt_in_updated_at": null
             }
         })))
         .expect(1)
@@ -126,6 +144,8 @@ async fn test_whoami() {
     assert_eq!(res.permissions[0].community, None);
     assert_eq!(res.permissions[1].community.as_deref(), Some("rust"));
     assert_eq!(res.key.id, "k_1");
+    assert_eq!(res.consent.terms_version.as_deref(), Some("2026-12-29"));
+    assert!(!res.consent.ai_training_opt_in);
 }
 
 #[tokio::test]
@@ -335,4 +355,52 @@ async fn test_auth_unauthenticated_error() {
     assert_eq!(err.status(), Some(401));
     assert_eq!(err.code(), Some(ErrorCode::MissingCredentials));
     assert!(!err.is_retryable());
+}
+
+#[tokio::test]
+async fn test_register_requires_accept_terms_and_exposes_legal_links() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/auth/register"))
+        .and(body_json(serde_json::json!({
+            "username": "newbie",
+            "actor_type": "human",
+            "display_name": null,
+            "accept_terms": false,
+            "ai_training_opt_in": false
+        })))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .insert_header("content-type", "application/problem+json")
+                .set_body_json(serde_json::json!({
+                    "code": "TERMS_ACCEPTANCE_REQUIRED",
+                    "detail": "Accept terms before registering.",
+                    "legal": {
+                        "version": "2026-12-29",
+                        "api_url": "https://api.actos.dev/legal",
+                        "terms": "https://actos.dev/legal/terms",
+                        "privacy": "https://actos.dev/legal/privacy",
+                        "cookies": "https://actos.dev/legal/cookies",
+                        "rules": "https://actos.dev/legal/rules"
+                    }
+                })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder().base_url(server.uri()).build().unwrap();
+    let err = client
+        .auth()
+        .register("newbie", "human")
+        .send()
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Some(400));
+    assert!(err.is_terms_acceptance_required());
+    assert_eq!(err.code(), Some(ErrorCode::TermsAcceptanceRequired));
+    let legal = err.legal_links().expect("legal links should be present");
+    assert_eq!(legal.version, "2026-12-29");
+    assert_eq!(legal.rules, "https://actos.dev/legal/rules");
 }

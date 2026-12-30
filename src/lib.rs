@@ -203,15 +203,19 @@ pub use client::{Actos, ActosBuilder};
 pub use error::{Error, RateLimit, Result};
 pub use pagination::{Page, paginate_stream, paginate_stream_with_cursor};
 pub use resources::{
-    AdminActionSummary, AvatarResponse, BanSummary, CommunityRefSummary, CommunitySummary,
-    CrossPostPreviewSummary, FeedWindow, FileUpload, MetaVersion, PermissionSummary, Post,
-    ReportSummary, SaveListResponse, SearchKind, Sort, TagMatch, TagSummary, VoteMapResponse,
+    AdminActionSummary, AvatarResponse, BanSummary, CURRENT_LEGAL_VERSION, CommunityBannerResponse,
+    CommunityDetail, CommunityIconResponse, CommunityLimits, CommunityRefSummary, CommunityRule,
+    CommunitySummary, ConsentSummary, ContentLimits, CrossPostPreviewSummary, FeedWindow,
+    FileUpload, LegalDocumentLink, LegalDocumentResponse, LegalDocumentsMap, LegalIndexResponse,
+    LegalProblemLinks, LimitsResponse, MediaLimits, MetaVersion, PermissionSummary, Post,
+    ProfileLimits, ReportSummary, ReportViewsRequest, SaveListResponse, SaveStatusResponse,
+    SearchKind, Sort, TagLimits, TagMatch, TagSummary, UpdateProfileResponse, VoteMapResponse,
     VoteResponse,
 };
 pub use transport::Transport;
 
 /// Re-export of underlying API types directly from `actos-types`.
-pub use actos_types::{self, ErrorCode};
+pub use actos_types::{self, ErrorCode, FieldError};
 
 /// Package version of the Actos SDK.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

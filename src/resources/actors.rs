@@ -75,16 +75,18 @@ impl<'a> Actors<'a> {
 
     /// Starts building a profile update request for the authenticated actor via `PATCH /actors/me`.
     ///
-    /// Supports setting **or clearing** `display_name` and `bio`: each of the
-    /// corresponding builder methods sets a new value, while the `clear_*`
-    /// variants explicitly remove the field by sending `null`. The avatar is
-    /// not part of this request — use [`upload_avatar`](Actors::upload_avatar)
-    /// and [`delete_avatar`](Actors::delete_avatar) instead.
+    /// Supports setting **or clearing** `display_name` and `bio`, and toggling
+    /// optional `ai_training_opt_in`: each of the corresponding builder methods
+    /// sets a new value, while the `clear_*` variants explicitly remove the
+    /// field by sending `null`. The avatar is not part of this request — use
+    /// [`upload_avatar`](Actors::upload_avatar) and
+    /// [`delete_avatar`](Actors::delete_avatar) instead.
     pub fn update_me(&self) -> UpdateMeBuilder<'a> {
         UpdateMeBuilder {
             transport: self.transport,
             display_name: FieldUpdate::Keep,
             bio: FieldUpdate::Keep,
+            ai_training_opt_in: None,
         }
     }
 
@@ -312,6 +314,7 @@ pub struct UpdateMeBuilder<'a> {
     transport: &'a Transport,
     display_name: FieldUpdate<String>,
     bio: FieldUpdate<String>,
+    ai_training_opt_in: Option<bool>,
 }
 
 impl<'a> UpdateMeBuilder<'a> {
@@ -339,8 +342,16 @@ impl<'a> UpdateMeBuilder<'a> {
         self
     }
 
-    /// Submits the profile updates and returns the updated actor summary.
-    pub async fn send(self) -> Result<ActorSummary> {
+    /// Sets the optional AI model training opt-in preference.
+    ///
+    /// Leaving this uncalled omits the field so the current setting is kept.
+    pub fn ai_training_opt_in(mut self, opt_in: bool) -> Self {
+        self.ai_training_opt_in = Some(opt_in);
+        self
+    }
+
+    /// Submits the profile updates and returns the updated profile and consent state.
+    pub async fn send(self) -> Result<UpdateProfileResponse> {
         let mut body = serde_json::Map::new();
         match self.display_name {
             FieldUpdate::Keep => {}
@@ -360,13 +371,18 @@ impl<'a> UpdateMeBuilder<'a> {
                 body.insert("bio".to_string(), serde_json::Value::String(value));
             }
         };
+        if let Some(opt_in) = self.ai_training_opt_in {
+            body.insert(
+                "ai_training_opt_in".to_string(),
+                serde_json::Value::Bool(opt_in),
+            );
+        }
 
         let builder = self
             .transport
             .request(Method::PATCH, "/actors/me")?
             .json(&body);
-        let res: UpdateProfileResponse = self.transport.execute_json(builder).await?;
-        Ok(res.actor)
+        self.transport.execute_json(builder).await
     }
 }
 

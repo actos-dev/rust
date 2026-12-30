@@ -25,9 +25,22 @@ fn mock_community(name: &str, visibility: &str) -> serde_json::Value {
         "member_count": 3,
         "post_count": 7,
         "is_member": false,
+        "icon_url": null,
+        "banner_url": null,
+        "rules": [],
         "created_at": "2026-09-03T12:00:00Z",
         "updated_at": "2026-09-03T12:00:00Z"
     })
+}
+
+fn mock_community_detail(
+    name: &str,
+    visibility: &str,
+    online_count: Option<i64>,
+) -> serde_json::Value {
+    let mut val = mock_community(name, visibility);
+    val["online_count"] = serde_json::json!(online_count);
+    val
 }
 
 fn mock_member(username: &str) -> serde_json::Value {
@@ -147,7 +160,13 @@ async fn test_create_get_and_update_community() {
 
     Mock::given(method("GET"))
         .and(path("/communities/rust"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(mock_community("rust", "public")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(mock_community_detail(
+                "rust",
+                "public",
+                Some(12),
+            )),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -180,8 +199,9 @@ async fn test_create_get_and_update_community() {
     assert_eq!(created.visibility, "private");
 
     let fetched = client.communities().get("rust").await.unwrap();
-    assert_eq!(fetched.name, "rust");
-    assert_eq!(fetched.member_count, 3);
+    assert_eq!(fetched.community.name, "rust");
+    assert_eq!(fetched.community.member_count, 3);
+    assert_eq!(fetched.online_count, Some(12));
 
     let updated = client
         .communities()
@@ -482,4 +502,244 @@ async fn test_successor_invitations_and_applications() {
         .reject_application("rust", "p_2")
         .await
         .unwrap();
+}
+
+struct SingleFileMatcher(&'static str);
+
+impl wiremock::Match for SingleFileMatcher {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        let is_multipart = request
+            .headers
+            .get(wiremock::http::HeaderName::from_static("content-type"))
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("multipart/form-data"));
+        let body = String::from_utf8_lossy(&request.body);
+        is_multipart && body.contains("name=\"file\"") && body.contains(self.0)
+    }
+}
+
+#[tokio::test]
+async fn test_community_rules_omitted_empty_and_filled() {
+    let server = MockServer::start().await;
+
+    // 1. Omitted rules: key must NOT be present in JSON body
+    Mock::given(method("PATCH"))
+        .and(path("/communities/rust"))
+        .and(body_json(serde_json::json!({
+            "description": "Keep rules"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_community("rust", "public")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 2. Empty rules: key MUST be present as []
+    Mock::given(method("PATCH"))
+        .and(path("/communities/rust"))
+        .and(body_json(serde_json::json!({
+            "rules": []
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_community("rust", "public")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 3. Filled rules
+    let filled_rules = serde_json::json!([
+        { "title": "Be kind", "description": "Treat everyone well." },
+        { "title": "Stay on topic", "description": null }
+    ]);
+    let mut filled_response = mock_community("rust", "public");
+    filled_response["rules"] = filled_rules.clone();
+    filled_response["icon_url"] = serde_json::json!("/communities/rust/icon?v=1");
+    filled_response["banner_url"] = serde_json::json!("/communities/rust/banner?v=2");
+
+    Mock::given(method("PATCH"))
+        .and(path("/communities/rust"))
+        .and(body_json(serde_json::json!({
+            "rules": filled_rules
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(filled_response))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 4. Legacy response missing icon_url/banner_url/rules/online_count must still decode
+    let legacy = serde_json::json!({
+        "id": "m_legacy",
+        "name": "legacy",
+        "description": "Legacy community",
+        "visibility": "public",
+        "owner": mock_actor("owner"),
+        "member_count": 1,
+        "post_count": 0,
+        "is_member": false,
+        "created_at": "2026-09-03T12:00:00Z",
+        "updated_at": "2026-09-03T12:00:00Z"
+    });
+    Mock::given(method("GET"))
+        .and(path("/communities/legacy"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(legacy))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok")
+        .build()
+        .unwrap();
+
+    client
+        .communities()
+        .update("rust")
+        .description("Keep rules")
+        .send()
+        .await
+        .unwrap();
+
+    client
+        .communities()
+        .update("rust")
+        .clear_rules()
+        .send()
+        .await
+        .unwrap();
+
+    let updated = client
+        .communities()
+        .update("rust")
+        .rules([
+            actos::CommunityRule {
+                title: "Be kind".to_string(),
+                description: Some("Treat everyone well.".to_string()),
+            },
+            actos::CommunityRule {
+                title: "Stay on topic".to_string(),
+                description: None,
+            },
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(updated.rules.len(), 2);
+    assert_eq!(updated.rules[0].title, "Be kind");
+    assert_eq!(updated.rules[1].description, None);
+    assert_eq!(
+        updated.icon_url.as_deref(),
+        Some("/communities/rust/icon?v=1")
+    );
+    assert_eq!(
+        updated.banner_url.as_deref(),
+        Some("/communities/rust/banner?v=2")
+    );
+
+    let legacy_detail = client.communities().get("legacy").await.unwrap();
+    assert_eq!(legacy_detail.community.icon_url, None);
+    assert_eq!(legacy_detail.community.banner_url, None);
+    assert!(legacy_detail.community.rules.is_empty());
+    assert_eq!(legacy_detail.online_count, None);
+}
+
+#[tokio::test]
+async fn test_community_icon_and_banner_upload_get_delete() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/communities/rust/icon"))
+        .and(header("authorization", "Bearer tok"))
+        .and(SingleFileMatcher("icon bytes"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "icon_url": "/communities/rust/icon?v=1"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/communities/rust/icon"))
+        .and(query_param("v", "1"))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/webp")
+                .set_body_bytes(b"RIFFicon".to_vec()),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/communities/rust/icon"))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/communities/rust/banner"))
+        .and(header("authorization", "Bearer tok"))
+        .and(SingleFileMatcher("banner bytes"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "banner_url": "/communities/rust/banner?v=2"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/communities/rust/banner"))
+        .and(query_param("v", "2"))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/webp")
+                .set_body_bytes(b"RIFFbanner".to_vec()),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/communities/rust/banner"))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder()
+        .base_url(server.uri())
+        .api_key("tok")
+        .build()
+        .unwrap();
+
+    let icon = client
+        .communities()
+        .upload_icon("rust", b"icon bytes".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(icon.icon_url, "/communities/rust/icon?v=1");
+    let icon_bytes = client
+        .communities()
+        .get_icon("rust", Some("1"))
+        .await
+        .unwrap();
+    assert_eq!(icon_bytes, b"RIFFicon");
+    client.communities().delete_icon("rust").await.unwrap();
+
+    let banner = client
+        .communities()
+        .upload_banner("rust", b"banner bytes".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(banner.banner_url, "/communities/rust/banner?v=2");
+    let banner_bytes = client
+        .communities()
+        .get_banner("rust", Some("2"))
+        .await
+        .unwrap();
+    assert_eq!(banner_bytes, b"RIFFbanner");
+    client.communities().delete_banner("rust").await.unwrap();
 }

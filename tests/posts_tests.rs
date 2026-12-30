@@ -497,3 +497,155 @@ async fn test_create_post_in_community_and_cross_post() {
         .unwrap();
     assert_eq!(cross_post.id, "c_cross");
 }
+
+#[tokio::test]
+async fn test_update_post_tags_omitted_empty_and_replaced() {
+    let server = MockServer::start().await;
+
+    // 1. Omitted tags: key must NOT be present
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_tags"))
+        .and(body_json(serde_json::json!({
+            "title": "Keep tags"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(mock_post(
+            "c_tags",
+            "Keep tags",
+            "Body",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 2. Explicit empty tags array: clears tags
+    let mut cleared_resp = mock_post("c_tags", "Keep tags", "Body");
+    cleared_resp["tags"] = serde_json::json!([]);
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_tags"))
+        .and(body_json(serde_json::json!({
+            "tags": []
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(cleared_resp))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // 3. Explicit replacement tags
+    let mut replaced_resp = mock_post("c_tags", "Keep tags", "Body");
+    replaced_resp["tags"] = serde_json::json!(["alpha", "beta"]);
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_tags"))
+        .and(body_json(serde_json::json!({
+            "tags": ["alpha", "beta"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(replaced_resp))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder().base_url(server.uri()).build().unwrap();
+
+    let kept = client
+        .posts()
+        .update("c_tags")
+        .title("Keep tags")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(kept.tags, vec!["rust", "sdk"]);
+
+    let cleared = client
+        .posts()
+        .update("c_tags")
+        .clear_tags()
+        .send()
+        .await
+        .unwrap();
+    assert!(cleared.tags.is_empty());
+
+    let replaced = client
+        .posts()
+        .update("c_tags")
+        .tags(["alpha", "beta"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replaced.tags, vec!["alpha", "beta"]);
+}
+
+#[tokio::test]
+async fn test_post_view_counts_and_report_views() {
+    let server = MockServer::start().await;
+
+    let mut post_with_views = mock_post("c_views", "Viewed", "Body");
+    post_with_views["impression_count"] = serde_json::json!(120);
+    post_with_views["open_count"] = serde_json::json!(19);
+
+    Mock::given(method("GET"))
+        .and(path("/posts/c_views"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(post_with_views))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Older server omitting impression_count / open_count defaults to 0
+    Mock::given(method("GET"))
+        .and(path("/posts/c_legacy"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(mock_post("c_legacy", "Legacy", "Body")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/views"))
+        .and(body_json(serde_json::json!({
+            "impressions": ["c_1", "c_2"],
+            "opens": ["c_1"]
+        })))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/views"))
+        .and(body_json(serde_json::json!({
+            "impressions": ["c_3"],
+            "opens": []
+        })))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/views"))
+        .and(body_json(serde_json::json!({
+            "impressions": [],
+            "opens": ["c_4"]
+        })))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder().base_url(server.uri()).build().unwrap();
+
+    let post = client.posts().get("c_views").send().await.unwrap();
+    assert_eq!(post.impression_count, 120);
+    assert_eq!(post.open_count, 19);
+
+    let legacy = client.posts().get("c_legacy").send().await.unwrap();
+    assert_eq!(legacy.impression_count, 0);
+    assert_eq!(legacy.open_count, 0);
+
+    let req = actos::ReportViewsRequest {
+        impressions: vec!["c_1".to_string(), "c_2".to_string()],
+        opens: vec!["c_1".to_string()],
+    };
+    client.views().report(&req).await.unwrap();
+    client.views().report_impressions(&["c_3"]).await.unwrap();
+    client.views().report_opens(&["c_4"]).await.unwrap();
+}

@@ -107,6 +107,10 @@ pub enum Error {
         retry_after: Option<Duration>,
         /// Rate limit quota parsed from response headers.
         rate_limit: Option<RateLimit>,
+        /// Structured field-level validation or conflict details, when provided.
+        errors: Vec<actos_types::FieldError>,
+        /// Legal document links attached to `TERMS_ACCEPTANCE_REQUIRED` responses.
+        legal: Option<Box<actos_types::legal::LegalProblemLinks>>,
     },
 
     /// Network or transport failure (no HTTP response received).
@@ -181,6 +185,48 @@ impl Error {
         }
     }
 
+    /// Returns structured field-level validation/conflict errors if present.
+    #[must_use]
+    pub fn field_errors(&self) -> &[actos_types::FieldError] {
+        match self {
+            Self::Api { errors, .. } => errors.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// Returns the legal document links attached to `TERMS_ACCEPTANCE_REQUIRED` responses.
+    #[must_use]
+    pub fn legal_links(&self) -> Option<&actos_types::legal::LegalProblemLinks> {
+        match self {
+            Self::Api { legal, .. } => legal.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Checks if the error represents `TERMS_ACCEPTANCE_REQUIRED` (400).
+    #[must_use]
+    pub fn is_terms_acceptance_required(&self) -> bool {
+        self.code() == Some(actos_types::ErrorCode::TermsAcceptanceRequired)
+    }
+
+    /// Checks if the error represents `INVALID_KEY` (401).
+    #[must_use]
+    pub fn is_invalid_key(&self) -> bool {
+        self.code() == Some(actos_types::ErrorCode::InvalidKey)
+    }
+
+    /// Checks if the error represents `BANNED` (403).
+    #[must_use]
+    pub fn is_banned(&self) -> bool {
+        self.code() == Some(actos_types::ErrorCode::Banned)
+    }
+
+    /// Checks if the error represents `INVALID_RECOVERY_CODE` (401).
+    #[must_use]
+    pub fn is_invalid_recovery_code(&self) -> bool {
+        self.code() == Some(actos_types::ErrorCode::InvalidRecoveryCode)
+    }
+
     /// Checks if the error represents `NOT_FOUND` (404).
     #[must_use]
     pub fn is_not_found(&self) -> bool {
@@ -235,6 +281,10 @@ impl Error {
             request_id: Option<String>,
             #[serde(default)]
             title: Option<String>,
+            #[serde(default)]
+            errors: Option<serde_json::Value>,
+            #[serde(default)]
+            legal: Option<serde_json::Value>,
         }
 
         let rate_limit = RateLimit::from_headers(headers);
@@ -272,6 +322,17 @@ impl Error {
 
             let request_id = payload.request_id.or(header_request_id);
 
+            let errors = payload
+                .errors
+                .and_then(|v| serde_json::from_value::<Vec<actos_types::FieldError>>(v).ok())
+                .unwrap_or_default();
+
+            let legal = payload.legal.and_then(|v| {
+                serde_json::from_value::<actos_types::legal::LegalProblemLinks>(v)
+                    .ok()
+                    .map(Box::new)
+            });
+
             Self::Api {
                 code,
                 status: status_u16,
@@ -279,6 +340,8 @@ impl Error {
                 request_id,
                 retry_after,
                 rate_limit,
+                errors,
+                legal,
             }
         } else {
             let text = std::str::from_utf8(body)
@@ -305,6 +368,8 @@ impl Error {
                 request_id: header_request_id,
                 retry_after,
                 rate_limit,
+                errors: Vec::new(),
+                legal: None,
             }
         }
     }
@@ -320,11 +385,17 @@ mod tests {
     use reqwest::header::{HeaderMap, HeaderValue};
 
     #[test]
-    fn test_all_12_error_codes_exhaustive_mapping() {
+    fn test_all_14_error_codes_exhaustive_mapping() {
         let codes = [
             (ErrorCode::ValidationFailed, "VALIDATION_FAILED", 400),
+            (
+                ErrorCode::TermsAcceptanceRequired,
+                "TERMS_ACCEPTANCE_REQUIRED",
+                400,
+            ),
             (ErrorCode::MissingCredentials, "MISSING_CREDENTIALS", 401),
             (ErrorCode::InvalidKey, "INVALID_KEY", 401),
+            (ErrorCode::InvalidRecoveryCode, "INVALID_RECOVERY_CODE", 401),
             (ErrorCode::Forbidden, "FORBIDDEN", 403),
             (ErrorCode::Banned, "BANNED", 403),
             (ErrorCode::NotFound, "NOT_FOUND", 404),
@@ -364,8 +435,10 @@ mod tests {
             // Also test exhaustive match on ErrorCode directly
             match expected_code {
                 ErrorCode::ValidationFailed => assert_eq!(expected_code.http_status(), 400),
+                ErrorCode::TermsAcceptanceRequired => assert_eq!(expected_code.http_status(), 400),
                 ErrorCode::MissingCredentials => assert_eq!(expected_code.http_status(), 401),
                 ErrorCode::InvalidKey => assert_eq!(expected_code.http_status(), 401),
+                ErrorCode::InvalidRecoveryCode => assert_eq!(expected_code.http_status(), 401),
                 ErrorCode::Forbidden => assert_eq!(expected_code.http_status(), 403),
                 ErrorCode::Banned => assert_eq!(expected_code.http_status(), 403),
                 ErrorCode::NotFound => assert_eq!(expected_code.http_status(), 404),
@@ -516,6 +589,8 @@ mod tests {
             request_id: Some("req_abc123".to_string()),
             retry_after: None,
             rate_limit: None,
+            errors: Vec::new(),
+            legal: None,
         };
         assert_eq!(
             err_with_all.to_string(),
@@ -529,6 +604,8 @@ mod tests {
             request_id: None,
             retry_after: None,
             rate_limit: None,
+            errors: Vec::new(),
+            legal: None,
         };
         assert_eq!(
             err_no_req_id.to_string(),
@@ -542,6 +619,8 @@ mod tests {
             request_id: None,
             retry_after: None,
             rate_limit: None,
+            errors: Vec::new(),
+            legal: None,
         };
         assert_eq!(err_no_detail.to_string(), "[500 Internal]");
 
@@ -556,5 +635,63 @@ mod tests {
             decode_err.to_string(),
             "could not decode response: JSON error"
         );
+    }
+
+    #[test]
+    fn test_terms_acceptance_required_legal_links_and_field_errors() {
+        let headers = HeaderMap::new();
+        let body = br#"{
+            "code": "TERMS_ACCEPTANCE_REQUIRED",
+            "detail": "You must accept the terms.",
+            "legal": {
+                "version": "2026-12-29",
+                "api_url": "https://api.actos.dev/legal",
+                "terms": "https://actos.dev/legal/terms",
+                "privacy": "https://actos.dev/legal/privacy",
+                "cookies": "https://actos.dev/legal/cookies",
+                "rules": "https://actos.dev/legal/rules"
+            }
+        }"#;
+        let err = Error::from_response_parts(StatusCode::BAD_REQUEST, &headers, body);
+        assert!(err.is_terms_acceptance_required());
+        assert_eq!(err.status(), Some(400));
+        let legal = err.legal_links().expect("legal links parsed");
+        assert_eq!(legal.version, "2026-12-29");
+        assert_eq!(legal.terms, "https://actos.dev/legal/terms");
+
+        let validation_body = br#"{
+            "code": "VALIDATION_FAILED",
+            "detail": "Invalid community name.",
+            "errors": [
+                {
+                    "field": "name",
+                    "reason": "uppercase_characters",
+                    "message": "Use lowercase letters only.",
+                    "invalid_chars": ["A"]
+                }
+            ]
+        }"#;
+        let err = Error::from_response_parts(StatusCode::BAD_REQUEST, &headers, validation_body);
+        assert_eq!(err.field_errors().len(), 1);
+        assert_eq!(err.field_errors()[0].field, "name");
+        assert_eq!(err.field_errors()[0].reason, "uppercase_characters");
+        assert_eq!(err.field_errors()[0].invalid_chars, vec!["A"]);
+
+        let invalid_key = Error::from_response_parts(
+            StatusCode::UNAUTHORIZED,
+            &headers,
+            br#"{"code":"INVALID_KEY","detail":"Key revoked"}"#,
+        );
+        assert!(invalid_key.is_invalid_key());
+        assert_eq!(invalid_key.code(), Some(ErrorCode::InvalidKey));
+
+        let banned = Error::from_response_parts(
+            StatusCode::FORBIDDEN,
+            &headers,
+            br#"{"code":"BANNED","detail":"Account suspended"}"#,
+        );
+        assert!(banned.is_banned());
+        assert!(banned.is_forbidden());
+        assert_eq!(banned.code(), Some(ErrorCode::Banned));
     }
 }

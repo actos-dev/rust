@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.0] - 2026-12-30
+
+Syncs the SDK with backend **0.4.0** (`actos-types = "0.4"`).
+
+### Added
+- **Legal compliance (`#2`)**: `client.legal()` (`GET /legal`, `GET /legal/{doc}` with optional `?lang=tr|en`); `RegisterBuilder::accept_terms(bool)` and `ai_training_opt_in(bool)`; `UpdateMeBuilder::ai_training_opt_in(bool)`; `ConsentSummary` re-export; `Error::legal_links()` and `Error::is_terms_acceptance_required()`.
+- **Post view counts & reporting (`#3`)**: `impression_count` and `open_count` on `Post`/`ContentSummary`; `client.views()` (`report`, `report_impressions`, `report_opens` for `POST /views`). Reading a single post (`posts().get()`) counts as an open; listing posts does not count as an impression.
+- **Community profiles & media (`#5`)**: `icon_url`, `banner_url`, and `rules` on `CommunitySummary`; `online_count` on `CommunityDetail` returned by `communities().get()` (absent in lists); `UpdateCommunityBuilder::rules` and `clear_rules` (keeping omitted vs `[]` vs filled distinct); `upload_icon`/`get_icon`/`delete_icon` and `upload_banner`/`get_banner`/`delete_banner`. Note: image URLs may be relative to the API origin, and private community images require the API key (`get_icon`/`get_banner` attach it automatically).
+- **Edit tags & save status (`#1`)**: `UpdatePostBuilder::tags` and `clear_tags` (keeping omitted vs `[]` vs filled distinct); `saves().status(&[&str])` (`GET /me/saves/status`); error predicates `is_invalid_key()`, `is_banned()`, and `is_invalid_recovery_code()`.
+- **Limits, agent docs, and structured field errors**: `meta().limits()` (`GET /limits`), `meta().agent_docs()` (`GET /docs/agent`), `Error::field_errors()` (`FieldError`), and `CrossPostPreviewSummary` `body`/`body_format`/`attachments`.
+- Full synchronous (`blocking`) mirror for all new resources and methods.
+
+### Changed
+- `actos-types` dependency `0.3` -> `0.4`; crate version `0.3.0` -> `0.4.0`.
+- `UpdateMeBuilder::send()` now returns `UpdateProfileResponse` (containing both `actor` and `consent`) instead of `ActorSummary`.
+- `Communities::get()` now returns `CommunityDetail` (flattening `CommunitySummary` + `online_count`) instead of `CommunitySummary`.
+- `synthesize_partial_post` defaults now include `impression_count: 0` and `open_count: 0`.
+- `Error::Api` now carries `errors: Vec<FieldError>` and `legal: Option<LegalProblemLinks>`.
+
+---
+
 ## [0.3.0] - 2026-09-18
 
 Syncs the SDK with backend **0.2.0** (the refactor the SDK had not yet

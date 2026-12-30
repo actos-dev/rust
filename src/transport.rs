@@ -359,9 +359,10 @@ mod tests {
     async fn test_headers_applied() {
         let server = MockServer::start().await;
 
+        let expected_ua = format!("actos-rust/{}", crate::VERSION);
         Mock::given(method("GET"))
             .and(path("/test"))
-            .and(header("user-agent", "actos-rust/0.3.0"))
+            .and(header("user-agent", expected_ua.as_str()))
             .and(header("accept", "application/json"))
             .and(header("authorization", "Bearer test_secret_key_12345"))
             .respond_with(

@@ -37,6 +37,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .auth()
             .register(&username, "human")
             .display_name("Demo Author")
+            .accept_terms(true)
             .send()
             .await?;
 

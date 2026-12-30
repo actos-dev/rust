@@ -15,10 +15,11 @@ fn test_builder_from_env() {
 async fn test_client_request_escape_hatch_with_server() {
     let server = MockServer::start().await;
 
+    let expected_ua = format!("actos-rust/{}", actos::VERSION);
     Mock::given(method("GET"))
         .and(path("/custom/resource"))
         .and(header("authorization", "Bearer secret_123"))
-        .and(header("user-agent", "actos-rust/0.3.0"))
+        .and(header("user-agent", expected_ua.as_str()))
         .and(header("accept", "application/json"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(serde_json::json!({"custom": "data"})),

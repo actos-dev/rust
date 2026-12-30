@@ -6,8 +6,9 @@
 //! serves a cover page to readers who cannot see inside.
 
 use actos_types::community::{
-    ApplicationListResponse, ApplicationSummary, CommunityListResponse,
-    CommunityMemberListResponse, CommunityMemberSummary, CommunitySummary, InvitationListResponse,
+    ApplicationListResponse, ApplicationSummary, CommunityBannerResponse, CommunityDetail,
+    CommunityIconResponse, CommunityListResponse, CommunityMemberListResponse,
+    CommunityMemberSummary, CommunityRule, CommunitySummary, InvitationListResponse,
     InvitationSummary,
 };
 use actos_types::content::PostListResponse;
@@ -15,8 +16,8 @@ use reqwest::Method;
 
 use crate::error::{Error, Result};
 use crate::pagination::{Page, paginate_stream_with_cursor};
-use crate::resources::Sort;
 use crate::resources::posts::{Post, synthesize_partial_post};
+use crate::resources::{FileUpload, Sort, build_single_file_form};
 use crate::transport::Transport;
 
 /// Client for the `/communities/*` and `/me/invitations` API endpoints.
@@ -68,10 +69,19 @@ impl<'a> Communities<'a> {
 
     /// Reads a single community by name via `GET /communities/{name}`.
     ///
-    /// When authentication is present, `is_member` reflects the caller;
-    /// anonymous requests get `false`. A private community the viewer may not
-    /// see inside returns a cover (same name and description, zeroed counts).
-    pub async fn get(&self, name: &str) -> Result<CommunitySummary> {
+    /// Returns [`CommunityDetail`], which flattens [`CommunitySummary`] and adds
+    /// `online_count` (present only on this detail response, not on directory
+    /// listings). When authentication is present, `is_member` reflects the
+    /// caller; anonymous requests get `false`. A private community the viewer
+    /// may not see inside returns a cover (same name and description, zeroed
+    /// counts, hidden images/rules, and `online_count: None`).
+    ///
+    /// Note: `icon_url` and `banner_url` may be relative to the API origin.
+    /// Images of private communities require the API key, so a plain `<img>` or
+    /// unauthenticated download will not work for them; use
+    /// [`get_icon`](Communities::get_icon) / [`get_banner`](Communities::get_banner)
+    /// or send `Authorization: Bearer <api_key>`.
+    pub async fn get(&self, name: &str) -> Result<CommunityDetail> {
         let path = format!("/communities/{name}");
         let builder = self.transport.request(Method::GET, &path)?;
         self.transport.execute_json(builder).await
@@ -81,13 +91,112 @@ impl<'a> Communities<'a> {
     ///
     /// Callable by the owner or a holder of `community.edit` for this
     /// community. Visibility moves one way only: public to private.
+    /// Use [`.rules(..)`](UpdateCommunityBuilder::rules) to replace rules or
+    /// [`.clear_rules()`](UpdateCommunityBuilder::clear_rules) to send `[]`.
     pub fn update(&self, name: impl Into<String>) -> UpdateCommunityBuilder<'a> {
         UpdateCommunityBuilder {
             transport: self.transport,
             name: name.into(),
             description: None,
             visibility: None,
+            rules: None,
         }
+    }
+
+    /// Uploads or replaces a community's icon via `POST /communities/{name}/icon`.
+    /// Requires authentication and `community.edit` permission (or ownership).
+    ///
+    /// The file is sent as a `multipart/form-data` body under the part name `"file"`.
+    /// Returns `201 Created` with [`CommunityIconResponse`]. The returned `icon_url`
+    /// may be relative to the API origin, and private community images require the
+    /// API key when fetched.
+    pub async fn upload_icon(
+        &self,
+        name: &str,
+        file: impl Into<FileUpload>,
+    ) -> Result<CommunityIconResponse> {
+        let form = build_single_file_form(file.into(), "icon")?;
+        let path = format!("/communities/{name}/icon");
+        let builder = self.transport.request(Method::POST, &path)?.multipart(form);
+        self.transport.execute_json(builder).await
+    }
+
+    /// Downloads a community's icon bytes via `GET /communities/{name}/icon`.
+    ///
+    /// Uses the client's `Authorization` header so private community icons work.
+    /// Pass `version` (`Some("...")`) to include the `?v=` cache-busting parameter
+    /// from `icon_url`.
+    pub async fn get_icon(&self, name: &str, version: Option<&str>) -> Result<Vec<u8>> {
+        let path = format!("/communities/{name}/icon");
+        let mut builder = self
+            .transport
+            .request(Method::GET, &path)?
+            .header(reqwest::header::ACCEPT, "image/*");
+        if let Some(v) = version {
+            builder = builder.query(&[("v", v)]);
+        }
+        let res = self.transport.execute(builder).await?;
+        let bytes = res.bytes().await.map_err(Error::Transport)?;
+        Ok(bytes.to_vec())
+    }
+
+    /// Removes a community's icon via `DELETE /communities/{name}/icon`.
+    /// Requires authentication and `community.edit` permission (or ownership).
+    ///
+    /// Expects `204 No Content`. Idempotent if already absent.
+    pub async fn delete_icon(&self, name: &str) -> Result<()> {
+        let path = format!("/communities/{name}/icon");
+        let builder = self.transport.request(Method::DELETE, &path)?;
+        self.transport.execute(builder).await?;
+        Ok(())
+    }
+
+    /// Uploads or replaces a community's banner via `POST /communities/{name}/banner`.
+    /// Requires authentication and `community.edit` permission (or ownership).
+    ///
+    /// The file is sent as a `multipart/form-data` body under the part name `"file"`.
+    /// Returns `201 Created` with [`CommunityBannerResponse`]. The returned `banner_url`
+    /// may be relative to the API origin, and private community images require the
+    /// API key when fetched.
+    pub async fn upload_banner(
+        &self,
+        name: &str,
+        file: impl Into<FileUpload>,
+    ) -> Result<CommunityBannerResponse> {
+        let form = build_single_file_form(file.into(), "banner")?;
+        let path = format!("/communities/{name}/banner");
+        let builder = self.transport.request(Method::POST, &path)?.multipart(form);
+        self.transport.execute_json(builder).await
+    }
+
+    /// Downloads a community's banner bytes via `GET /communities/{name}/banner`.
+    ///
+    /// Uses the client's `Authorization` header so private community banners work.
+    /// Pass `version` (`Some("...")`) to include the `?v=` cache-busting parameter
+    /// from `banner_url`.
+    pub async fn get_banner(&self, name: &str, version: Option<&str>) -> Result<Vec<u8>> {
+        let path = format!("/communities/{name}/banner");
+        let mut builder = self
+            .transport
+            .request(Method::GET, &path)?
+            .header(reqwest::header::ACCEPT, "image/*");
+        if let Some(v) = version {
+            builder = builder.query(&[("v", v)]);
+        }
+        let res = self.transport.execute(builder).await?;
+        let bytes = res.bytes().await.map_err(Error::Transport)?;
+        Ok(bytes.to_vec())
+    }
+
+    /// Removes a community's banner via `DELETE /communities/{name}/banner`.
+    /// Requires authentication and `community.edit` permission (or ownership).
+    ///
+    /// Expects `204 No Content`. Idempotent if already absent.
+    pub async fn delete_banner(&self, name: &str) -> Result<()> {
+        let path = format!("/communities/{name}/banner");
+        let builder = self.transport.request(Method::DELETE, &path)?;
+        self.transport.execute(builder).await?;
+        Ok(())
     }
 
     /// Joins a community via `POST /communities/{name}/join`. Requires authentication.
@@ -396,6 +505,7 @@ pub struct UpdateCommunityBuilder<'a> {
     name: String,
     description: Option<String>,
     visibility: Option<String>,
+    rules: Option<Vec<CommunityRule>>,
 }
 
 impl<'a> UpdateCommunityBuilder<'a> {
@@ -408,6 +518,21 @@ impl<'a> UpdateCommunityBuilder<'a> {
     /// Changes visibility (public to private only).
     pub fn visibility(mut self, visibility: impl Into<String>) -> Self {
         self.visibility = Some(visibility.into());
+        self
+    }
+
+    /// Replaces the community's rules in display order.
+    ///
+    /// Passing an empty iterator sends `"rules": []` and clears all rules.
+    /// Leaving this method uncalled omits `"rules"` so existing rules are kept.
+    pub fn rules(mut self, rules: impl IntoIterator<Item = CommunityRule>) -> Self {
+        self.rules = Some(rules.into_iter().collect());
+        self
+    }
+
+    /// Explicitly clears all community rules by sending `"rules": []`.
+    pub fn clear_rules(mut self) -> Self {
+        self.rules = Some(Vec::new());
         self
     }
 
@@ -425,6 +550,10 @@ impl<'a> UpdateCommunityBuilder<'a> {
                 "visibility".to_string(),
                 serde_json::Value::String(visibility),
             );
+        }
+        if let Some(rules) = self.rules {
+            let value = serde_json::to_value(rules).map_err(|e| Error::Config(e.to_string()))?;
+            body.insert("rules".to_string(), value);
         }
 
         let path = format!("/communities/{}", self.name);

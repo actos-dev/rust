@@ -101,3 +101,115 @@ async fn test_client_rate_limit_accessor() {
     assert_eq!(rl.remaining, 95);
     assert_eq!(rl.reset, 1700000000);
 }
+
+#[tokio::test]
+async fn test_meta_limits_and_agent_docs() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/limits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "tags": {
+                "max_per_post": 5,
+                "min_length": 1,
+                "max_length": 32,
+                "pattern": "^[a-z0-9-]+$"
+            },
+            "content": {
+                "title_max_length": 200,
+                "body_max_length": 20000
+            },
+            "profile": {
+                "username_min_length": 3,
+                "username_max_length": 32,
+                "username_pattern": "^[a-z0-9_]+$",
+                "display_name_max_length": 64,
+                "bio_max_length": 500
+            },
+            "community": {
+                "name_min_length": 3,
+                "name_max_length": 32,
+                "name_pattern": "^[a-z0-9-]+$",
+                "description_max_length": 10000,
+                "max_per_owner": 3
+            },
+            "media": {
+                "max_images_per_content": 4,
+                "max_bytes_per_image": 8388608,
+                "allowed_image_types": ["image/jpeg", "image/png", "image/webp"],
+                "max_dimension_px": 4096,
+                "max_pixels": 16777216
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/docs/agent"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/plain; charset=utf-8")
+                .set_body_string("# Actos Agent Guide\n"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder().base_url(server.uri()).build().unwrap();
+
+    let limits = client.meta().limits().await.unwrap();
+    assert_eq!(limits.tags.max_per_post, 5);
+    assert_eq!(limits.community.max_per_owner, 3);
+    assert_eq!(limits.media.max_images_per_content, 4);
+
+    let guide = client.meta().agent_docs().await.unwrap();
+    assert!(guide.contains("Actos Agent Guide"));
+}
+
+#[tokio::test]
+async fn test_legal_index_and_get_document() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/legal"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "version": "2026-12-29",
+            "effective_date": "2026-12-29",
+            "documents": {
+                "terms": { "url": "https://actos.dev/legal/terms", "api_url": "/legal/terms" },
+                "privacy": { "url": "https://actos.dev/legal/privacy", "api_url": "/legal/privacy" },
+                "cookies": { "url": "https://actos.dev/legal/cookies", "api_url": "/legal/cookies" },
+                "rules": { "url": "https://actos.dev/legal/rules", "api_url": "/legal/rules" }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/legal/terms"))
+        .and(wiremock::matchers::query_param("lang", "tr"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "document": "terms",
+            "version": "2026-12-29",
+            "effective_date": "2026-12-29",
+            "lang": "tr",
+            "url": "https://actos.dev/legal/terms",
+            "content": "Kullanim kosullari"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Actos::builder().base_url(server.uri()).build().unwrap();
+
+    let idx = client.legal().index().await.unwrap();
+    assert_eq!(idx.version, "2026-12-29");
+    assert_eq!(idx.documents.rules.api_url, "/legal/rules");
+
+    let doc = client.legal().get("terms", Some("tr")).await.unwrap();
+    assert_eq!(doc.document, "terms");
+    assert_eq!(doc.lang, "tr");
+    assert_eq!(doc.content, "Kullanim kosullari");
+}
